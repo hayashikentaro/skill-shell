@@ -33,5 +33,8 @@ for arch in "${archs[@]}"; do
 done
 for pid in "${pids[@]}"; do wait "$pid"; done
 lipo -create -output "$staging/template" $(printf ".build/%s/release/SkillShell " "${archs[@]}")
+# 調査用の情報には、作った人のフォルダの場所（ユーザー名）が入っている。配る前に取り除き、残っていないかも見る。
+strip -S -no_code_signature_warning "$staging/template"
+if LC_ALL=C grep -aqF "$HOME" "$staging/template"; then echo "ひな形に、このMacのフォルダの場所が残っています。" >&2; exit 1; fi
 
 "$(swift build --show-bin-path)/MakeApp" ${options[@]+"${options[@]}"} "$staging/template" "$out" "${skills[@]}"
