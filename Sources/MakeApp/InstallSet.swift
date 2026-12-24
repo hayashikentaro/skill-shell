@@ -63,7 +63,7 @@ enum InstallSet {
             """
             アプリを入れる
                - zipは、必ず `ditto -x -k` で、新しい一時フォルダに開いてください（`unzip` だとアプリが壊れます）。
-               - `codesign --verify --strict` で壊れていないことを確かめ、「\(name).app」を /Applications に入れてください。
+               - `codesign --verify --strict` で壊れていないことを確かめ、「\(name).app」を /Applications に入れてください。管理者でないなどの理由で書き込めないときは、代わりに ~/Applications（なければ作る）に入れ、そのことを私に伝えてください。管理者のパスワードは使わないでください。
                - 同じ名前のアプリがもうあるときは、識別子（CFBundleIdentifier）が \(skill.appID) の場合だけ入れ替えてください。違えば、触らずに私に聞いてください。起動中なら、閉じるよう私に頼んでください。
             """,
             """
