@@ -23,6 +23,32 @@ final class RunFolderTests: TemporaryFolderTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: second.path))
     }
 
+    func testDeliveryNeverOverwritesTheUsersFiles() throws {
+        let run = try RunFolder(skill: try skill(), storage: storage)
+        let made = run.work.appendingPathComponent("完成.txt")
+        func place(_ text: String) throws -> URL {
+            try text.write(to: made, atomically: true, encoding: .utf8)
+            return try XCTUnwrap(try run.deliver().first)
+        }
+        func read(_ url: URL) throws -> String { try String(contentsOf: url, encoding: .utf8) }
+        let own = try write("storage/Downloads/完成.txt", "使う人のファイル")
+
+        let first = try place("1回目")
+        XCTAssertEqual(first.lastPathComponent, "完成 2.txt")
+        XCTAssertEqual(try place("直した2回目"), first, "直しは、前に入れたものと置き換える")
+        XCTAssertEqual(try read(first), "直した2回目")
+        try "使う人が書き足した".write(to: first, atomically: true, encoding: .utf8)
+        let third = try place("さらに直した3回目")
+        XCTAssertEqual(third.lastPathComponent, "完成 3.txt")
+        try FileManager.default.removeItem(at: third)
+        XCTAssertEqual(try place("4回目"), third)
+
+        XCTAssertEqual(try read(own), "使う人のファイル")
+        XCTAssertEqual(try read(first), "使う人が書き足した")
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: storage.downloads.path)),
+                       ["完成.txt", "完成 2.txt", "完成 3.txt"])
+    }
+
     func testCleanUpRemovesEmptyRunButKeepsText() throws {
         let skill = try skill()
         let empty = try RunFolder(skill: skill, storage: storage)

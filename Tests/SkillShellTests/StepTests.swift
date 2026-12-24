@@ -28,6 +28,7 @@ final class StepTests: TemporaryFolderTestCase {
         await wait(run) { $0 == .done }
         XCTAssertEqual(run.result, "一回目")
         XCTAssertEqual(Set(run.files.map(\.lastPathComponent)), ["{work} 会議.srt", "完成.xml"])
+        XCTAssertTrue(run.delivered && run.files.allSatisfy { $0.deletingLastPathComponent().path == storage.downloads.path })
         let sent = ((try log()[1]["message"] as? [String: Any])?["content"] as? String) ?? ""
         XCTAssertTrue(sent.contains("中身は渡していません") && sent.contains("- {work} 会議.srt") && sent.contains("聞き取れない所: 0:12"), sent)
         XCTAssertFalse(sent.contains(folder.path), "場所は伝えない")

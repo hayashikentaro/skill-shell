@@ -26,11 +26,14 @@ final class RunModel: ObservableObject {
     @Published private(set) var draft = ""
     @Published private(set) var result = ""
     @Published private(set) var files: [URL] = []
+    /// できたファイルを「ダウンロード」に入れられたか。
+    @Published private(set) var delivered = false
     @Published private(set) var startedAt = Date()
 
     private var session: ClaudeSession?
     private var folder: RunFolder?
     private var steps: StepRunner?
+    private var delivering = false
 
     init(skill: Skill, storage: Storage, locate: @escaping () -> URL? = { ClaudeCommand.locate() },
          tools: [URL] = StepRunner.standardFolders) {
@@ -163,7 +166,7 @@ final class RunModel: ObservableObject {
     }
 
     func cancel() {
-        guard isWorking else { return }
+        guard isWorking, !delivering else { return }
         if let steps {
             steps.cancel()
             self.steps = nil
@@ -201,7 +204,9 @@ final class RunModel: ObservableObject {
         steps = nil
         session?.stop()
         session = nil
-        folder?.cleanUp()
+        // 写している途中なら、終わってから片づける。
+        if !delivering { folder?.cleanUp() }
+        delivering = false
         folder = nil
     }
 
@@ -232,19 +237,38 @@ final class RunModel: ObservableObject {
             NSApp?.requestUserAttention(.informationalRequest)
         case .finished(let text):
             perform(skill.after) { [weak self] _ in
-                guard let self else { return }
-                self.result = text
-                self.files = self.folder?.outputs() ?? []
-                self.folder?.keep(text: text)
-                self.phase = .done
-                NSApp?.requestUserAttention(.informationalRequest)
+                self?.deliver { self?.finish(text) }
             }
         case .interrupted:
-            files = folder?.outputs() ?? []
             interrupted()
         case .failed(let failure):
             fail(failure)
         }
+    }
+
+    /// できたファイルを「ダウンロード」に入れる。初回は macOS の確認が出て待つことがあるので、裏で行う。
+    private func deliver(then next: @escaping () -> Void) {
+        guard let folder else { return }
+        activity = "「ダウンロード」に入れています"
+        draft = ""
+        delivering = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let made = Result { try folder.deliver() }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.folder === folder else { return folder.cleanUp() }
+                self.delivering = false
+                self.delivered = (try? made.get()) != nil
+                self.files = (try? made.get()) ?? folder.outputs()
+                next()
+            }
+        }
+    }
+
+    private func finish(_ text: String) {
+        result = text
+        folder?.keep(text: text)
+        phase = .done
+        NSApp?.requestUserAttention(.informationalRequest)
     }
 
     private func fail(_ failure: SessionEvent.Failure) {

@@ -9,6 +9,18 @@ struct ResultView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if !run.files.isEmpty {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("できたファイル").font(.headline)
+                            Text(run.delivered ? "「ダウンロード」に入っています" : "「ダウンロード」に入れられませんでした。「保存…」を押してください")
+                                .foregroundStyle(run.delivered ? Color.secondary : Color.orange)
+                            Spacer()
+                            if run.delivered {
+                                Button("フォルダを開く") { NSWorkspace.shared.activateFileViewerSelecting(run.files) }
+                            }
+                        }
+                        ForEach(run.files, id: \.self) { FileRow(url: $0, delivered: run.delivered) }
+                    }
                     if !run.result.isEmpty {
                         ResultText(text: run.result)
                             .padding(18)
@@ -16,10 +28,6 @@ struct ResultView: View {
                             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
                             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.1)))
                         CopyButton(text: run.result).controlSize(.large)
-                    }
-                    if !run.files.isEmpty {
-                        Text("できたファイル").font(.headline)
-                        ForEach(run.files, id: \.self) { FileRow(url: $0) }
                     }
                 }
                 .padding(24)
@@ -46,6 +54,7 @@ struct ResultView: View {
 
 private struct FileRow: View {
     let url: URL
+    let delivered: Bool
     @State private var problem: String?
 
     var body: some View {
@@ -55,7 +64,7 @@ private struct FileRow: View {
             Spacer()
             if let problem { Text(problem).foregroundStyle(.orange) }
             Button("開く") { NSWorkspace.shared.open(url) }
-            Button("保存…", action: save).buttonStyle(.borderedProminent)
+            if !delivered { Button("保存…", action: save).buttonStyle(.borderedProminent) }
         }
         .padding(12)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))

@@ -4,13 +4,19 @@ import CryptoKit
 /// アプリごとの保存場所。ほかのアプリの結果とは混ざらない。
 public struct Storage: Sendable {
     public let root: URL
+    /// できたファイルを入れる場所。
+    public let downloads: URL
     public var runs: URL { root.appendingPathComponent("Runs", isDirectory: true) }
 
-    public init(root: URL) { self.root = root }
+    public init(root: URL) {
+        self.root = root
+        downloads = root.appendingPathComponent("Downloads", isDirectory: true)
+    }
 
     public init(appID: String) {
         root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(appID, isDirectory: true)
+        downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
     }
 }
 

@@ -48,6 +48,7 @@ enum AppBuilder {
             "CFBundleVersion": skill.version,
             "LSMinimumSystemVersion": "13.0",
             "NSHighResolutionCapable": true,
+            "NSDownloadsFolderUsageDescription": "できたファイルを「ダウンロード」に入れるために使います。",
             markKey: skill.id,
         ]
         try info.write(to: contents.appendingPathComponent("Info.plist"))

@@ -31,6 +31,8 @@ public final class RunFolder {
     public var skills: URL { plugin.appendingPathComponent("skills", isDirectory: true) }
     private var input: URL { work.appendingPathComponent(Self.inputName, isDirectory: true) }
     private var copies: [URL: Stamp] = [:]
+    private let downloads: URL
+    private var delivered: [String: (target: URL, stamp: Stamp)] = [:]
 
     private struct Stamp: Equatable {
         let size: Int?
@@ -48,6 +50,7 @@ public final class RunFolder {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyy-MM-dd HHmmss"
+        downloads = storage.downloads
         let title = skill.title.components(separatedBy: CharacterSet(charactersIn: "/:\0\n")).joined(separator: "-")
         let base = "\(format.string(from: now)) \(title.prefix(60))"
         try FileManager.default.createDirectory(
@@ -170,6 +173,37 @@ public final class RunFolder {
             .filter { (try? $0.resourceValues(forKeys: Set(keys)).isRegularFile) == true }
             .filter { url in originals[url.resolvingSymlinksInPath().path].map { $0 != Stamp(url) } ?? true }
             .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+    }
+
+    /// できたファイルを「ダウンロード」に入れ、入れた先を返す。
+    /// 直しでできた新しい版は、前に入れたものと置き換える。使う人のファイルや、使う人が変えたものは上書きしない。
+    public func deliver() throws -> [URL] {
+        let files = FileManager.default
+        try files.createDirectory(at: downloads, withIntermediateDirectories: true)
+        return try outputs().map { source in
+            let previous = delivered[source.path]
+            let reusable = previous.map { !files.fileExists(atPath: $0.target.path) || Stamp($0.target) == $0.stamp } ?? false
+            var target = downloads.appendingPathComponent(source.lastPathComponent)
+            if let previous, reusable { target = previous.target } else {
+                let name = target.deletingPathExtension().lastPathComponent, ext = target.pathExtension
+                var number = 2
+                while (try? files.attributesOfItem(atPath: target.path)) != nil {
+                    target = downloads.appendingPathComponent(ext.isEmpty ? "\(name) \(number)" : "\(name) \(number).\(ext)")
+                    number += 1
+                }
+            }
+            // 写し終えてから名前を付ける。途中で止まっても、壊れたファイルを見せない。
+            let temporary = downloads.appendingPathComponent(".\(UUID().uuidString)")
+            defer { try? files.removeItem(at: temporary) }
+            try files.copyItem(at: source, to: temporary)
+            if reusable, files.fileExists(atPath: target.path) {
+                _ = try files.replaceItemAt(target, withItemAt: temporary)
+            } else {
+                try files.moveItem(at: temporary, to: target)
+            }
+            delivered[source.path] = (target, Stamp(target))
+            return target
+        }
     }
 
     public func keep(text: String) {
