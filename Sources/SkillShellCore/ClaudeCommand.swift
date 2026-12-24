@@ -24,7 +24,7 @@ public enum ClaudeCommand {
     }
 
     /// 必要なものだけを渡す。APIキーなどを渡さず、必ず本人のログインで動かすため。
-    static func environment(_ current: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+    public static func environment(_ current: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
         let kept = ["HOME", "USER", "LOGNAME", "TMPDIR", "SHELL", "CLAUDE_CONFIG_DIR",
                     "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"]
         var result = current.filter { kept.contains($0.key) }

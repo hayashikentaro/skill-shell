@@ -4,11 +4,13 @@
 # 既定は Apple Silicon と Intel の両対応。--host は今のMac用だけ（速い。手元で試すとき用）。
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
-host=0 out="$repo/dist" skills=()
+host=0 out="$repo/dist" skills=() options=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --host) host=1 ;;
     --out) shift; out="$1" ;;
+    --set) options+=(--set) ;;
+    --url) shift; options+=(--url "$1") ;;
     -*) echo "使えない指定です: $1" >&2; exit 2 ;;
     *) skills+=("$(cd "$1" && pwd)") ;;
   esac
@@ -32,4 +34,4 @@ done
 for pid in "${pids[@]}"; do wait "$pid"; done
 lipo -create -output "$staging/template" $(printf ".build/%s/release/SkillShell " "${archs[@]}")
 
-"$(swift build --show-bin-path)/MakeApp" "$staging/template" "$out" "${skills[@]}"
+"$(swift build --show-bin-path)/MakeApp" ${options[@]+"${options[@]}"} "$staging/template" "$out" "${skills[@]}"
