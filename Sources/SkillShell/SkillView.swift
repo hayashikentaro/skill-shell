@@ -3,15 +3,10 @@ import SwiftUI
 
 struct SkillView: View {
     @ObservedObject var run: RunModel
-    /// 1つのスキル専用のアプリでは nil。
-    let onBack: (() -> Void)?
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                if let onBack {
-                    Button(action: onBack) { Label("戻る", systemImage: "chevron.left") }.buttonStyle(.borderless)
-                }
                 SkillIcon(skill: run.skill, size: 36)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(run.skill.title).font(.title2.bold())
@@ -31,7 +26,7 @@ struct SkillView: View {
             case .failed(let message): FailedView(run: run, message: message)
             }
         }
-        .tint(Palette.color(run.skill.color))
+        .tint(Color(nsColor: Palette.color(run.skill.color)))
     }
 }
 

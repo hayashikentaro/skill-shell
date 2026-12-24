@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// スキルが追加で必要とする力。書かれていないものは、AIに道具そのものを渡さない。
 public enum Capability: String, Codable, CaseIterable, Sendable {
@@ -67,6 +67,7 @@ public struct SkillManifest: Decodable, Equatable, Sendable {
     public var symbol: String?
     public var color: String?
     public var button: String?
+    public var version: String?
     public var fields: [Field]?
     public var uses: [Capability]?
     public var model: String?
@@ -82,7 +83,7 @@ public struct SkillError: LocalizedError, Equatable {
 }
 
 public struct Skill: Identifiable, Equatable, Sendable {
-    /// フォルダ名。保存先や書き出したアプリの識別に使う。
+    /// フォルダ名。アプリの識別に使う。
     public let id: String
     public let folder: URL
     public let title: String
@@ -90,12 +91,11 @@ public struct Skill: Identifiable, Equatable, Sendable {
     public let symbol: String
     public let color: String
     public let button: String
+    public let version: String
     public let fields: [Field]
     public let uses: Set<Capability>
     public let model: String?
     public let followUps: [String]
-    public let hasManifest: Bool
-    public var isBundled = false
 
     /// `app.json` がないスキルに使う、文章とファイルだけの画面。
     public static let defaultFields = [
@@ -111,8 +111,7 @@ public struct Skill: Identifiable, Equatable, Sendable {
         let header = Self.frontmatter(source)
         let manifestFile = folder.appendingPathComponent("app.json")
         var manifest = SkillManifest()
-        let hasManifest = FileManager.default.fileExists(atPath: manifestFile.path)
-        if hasManifest {
+        if FileManager.default.fileExists(atPath: manifestFile.path) {
             do {
                 manifest = try JSONDecoder().decode(SkillManifest.self, from: Data(contentsOf: manifestFile))
             } catch let error as DecodingError {
@@ -127,12 +126,21 @@ public struct Skill: Identifiable, Equatable, Sendable {
         symbol = manifest.symbol ?? "sparkles"
         color = manifest.color ?? "indigo"
         button = manifest.button ?? "はじめる"
+        version = manifest.version ?? "1.0"
         fields = manifest.fields ?? Self.defaultFields
         uses = Set(manifest.uses ?? [])
         model = manifest.model
         followUps = manifest.followUps ?? ["もう少し短く", "もう少し詳しく"]
-        self.hasManifest = hasManifest
 
+        if version.range(of: #"^\d+(\.\d+){0,2}$"#, options: .regularExpression) == nil {
+            throw SkillError("app.json の version は「1.0」のように、数字と点で書いてください。")
+        }
+        if let color = manifest.color, Palette.colors[color] == nil {
+            throw SkillError("app.json の color「\(color)」は使えません。")
+        }
+        if NSImage(systemSymbolName: symbol, accessibilityDescription: nil) == nil {
+            throw SkillError("app.json の symbol「\(symbol)」が見つかりません。")
+        }
         var seen = Set<String>()
         for field in fields {
             guard seen.insert(field.id).inserted else {

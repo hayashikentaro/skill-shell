@@ -9,6 +9,8 @@ my-skill/
   references/     ← あれば、そのまま使える
 ```
 
+1つのスキルが、1つのアプリになる。できることが2つあるスキルは、先に2つのスキルに分ける。
+
 `app.json` がなくても、文章とファイルの入力欄だけの画面で動く。すべての項目は省略できる。
 
 ```json
@@ -18,6 +20,7 @@ my-skill/
   "symbol": "envelope.fill",
   "color": "blue",
   "button": "メールを作る",
+  "version": "1.0",
   "fields": [
     { "id": "points", "type": "text", "label": "伝えたいこと", "required": true },
     { "id": "relation", "type": "choice", "label": "相手との関係", "options": ["取引先", "知人"], "default": "取引先" }
@@ -29,11 +32,12 @@ my-skill/
 
 | 項目 | 内容 |
 | --- | --- |
-| `title` / `summary` | 名前と説明。省略すると `SKILL.md` の `name` と `description` |
+| `title` / `summary` | アプリの名前と説明。「何ができるか」がそのままわかる名前にする。省略すると `SKILL.md` の `name` と `description` |
 | `symbol` | Appleの「SF Symbols」の名前。アイコンになる |
 | `color` | `red` `orange` `yellow` `green` `mint` `teal` `blue` `indigo` `purple` `pink` `brown` `gray` |
 | `button` | 実行ボタンの文字 |
-| `fields` | 入力欄（下の表） |
+| `version` | アプリの版。`1.0` のように書く。省略すると `1.0` |
+| `fields` | 入力欄（下の表）。少ないほどよい |
 | `uses` | 追加で使う力。`web`（ネット検索とページの閲覧）、`commands`（このMacでのコマンド実行） |
 | `model` | `haiku` などのモデル名。省略すると本人の標準 |
 | `followUps` | 結果の画面に出す「直す」ボタン |

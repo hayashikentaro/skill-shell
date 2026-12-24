@@ -6,7 +6,10 @@ let package = Package(
     platforms: [.macOS(.v13)],
     targets: [
         .target(name: "SkillShellCore"),
+        // すべてのアプリに共通のひな形。
         .executableTarget(name: "SkillShell", dependencies: ["SkillShellCore"]),
-        .testTarget(name: "SkillShellTests", dependencies: ["SkillShellCore", "SkillShell"]),
+        // ひな形とスキルから、1つのアプリを組み立てる道具。配るアプリには入らない。
+        .executableTarget(name: "MakeApp", dependencies: ["SkillShellCore"]),
+        .testTarget(name: "SkillShellTests", dependencies: ["SkillShellCore", "SkillShell", "MakeApp"]),
     ]
 )

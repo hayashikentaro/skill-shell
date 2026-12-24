@@ -37,22 +37,24 @@ final class ScreenTests: TemporaryFolderTestCase {
         return RunModel(skill: try Skill(folder: bundled.appendingPathComponent(id)), storage: storage, locate: { claude })
     }
 
-    func testHomeAndSetup() async throws {
-        try write("storage/Skills/壊れたスキル/メモ.txt", "")
-        let model = AppModel(storage: storage, single: nil, bundled: bundled, status: .ready(folder))
-        try await shoot("1-home", RootView().environmentObject(model))
-        try await shoot("1-home-dark", RootView().environmentObject(model), dark: true)
-        let setup = AppModel(storage: storage, single: nil, bundled: bundled, status: .signedOut)
-        try await shoot("2-setup", RootView().environmentObject(setup))
+    func testFirstScreens() async throws {
+        let skill = Result { try Skill(folder: bundled.appendingPathComponent("polite-mail")) }
+        for (name, status) in [("1-open", ClaudeCommand.Status.ready(folder)), ("2-setup", .signedOut)] {
+            let model = AppModel(skill: skill, storage: storage, status: status)
+            try await shoot(name, RootView().environmentObject(model))
+            try await shoot(name + "-dark", RootView().environmentObject(model), dark: true)
+        }
+        let broken = AppModel(skill: Result { try Skill.bundled(in: nil) }, storage: storage, status: .ready(folder))
+        try await shoot("0-broken", RootView().environmentObject(broken))
     }
 
     func testForms() async throws {
         let mail = try run("polite-mail", "")
-        try await shoot("3-form-text", SkillView(run: mail, onBack: {}))
+        try await shoot("3-form-text", SkillView(run: mail))
         let summary = try run("summarize-document", "")
         let field = summary.skill.fields[0]
         summary.addFiles([try write("町内会のお知らせ.txt", "x"), try write("表.xlsx", "x")], to: field)
-        try await shoot("4-form-files", SkillView(run: summary, onBack: nil))
+        try await shoot("4-form-files", SkillView(run: summary))
     }
 
     func testWorkingAndQuestion() async throws {
@@ -60,7 +62,7 @@ final class ScreenTests: TemporaryFolderTestCase {
         working.values["points"] = .text("x")
         working.start()
         await wait(working) { _ in working.activity == "考えています" }
-        try await shoot("5-working", SkillView(run: working, onBack: {}))
+        try await shoot("5-working", SkillView(run: working))
         working.end()
 
         let asking = try run("polite-mail", """
@@ -71,7 +73,7 @@ final class ScreenTests: TemporaryFolderTestCase {
         asking.values["points"] = .text("x")
         asking.start()
         await wait(asking) { if case .question = $0 { return true } else { return false } }
-        try await shoot("6-question", SkillView(run: asking, onBack: {}))
+        try await shoot("6-question", SkillView(run: asking))
         asking.end()
     }
 
@@ -85,11 +87,11 @@ final class ScreenTests: TemporaryFolderTestCase {
         run.values["files"] = .files([try write("お知らせ.txt", "x")])
         run.start()
         await wait(run) { $0 == .done }
-        try await shoot("7-result", SkillView(run: run, onBack: {}))
+        try await shoot("7-result", SkillView(run: run))
         run.phase = .permission(id: "x", title: "「example.com」のページを読んでもよいですか？", detail: "https://example.com/", remember: "example.com")
-        try await shoot("8-permission", SkillView(run: run, onBack: {}))
+        try await shoot("8-permission", SkillView(run: run))
         run.phase = .failed("いまは、Claudeを使える量の上限に達しています。\n12/25 13:00ごろに、また使えるようになります。")
-        try await shoot("9-failed", SkillView(run: run, onBack: {}))
+        try await shoot("9-failed", SkillView(run: run))
         run.end()
     }
 }

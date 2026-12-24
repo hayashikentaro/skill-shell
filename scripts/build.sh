@@ -1,51 +1,35 @@
 #!/bin/bash
-# アプリを dist/ に作る。既定は Apple Silicon と Intel の両対応。--host で今のMac用だけにする（速い）。
+# スキルのフォルダから、その機能だけのアプリを作る。1フォルダにつき1つ。
+#   scripts/build.sh [--host] [--out 出力先] <スキルのフォルダ>...
+# 既定は Apple Silicon と Intel の両対応。--host は今のMac用だけ（速い。手元で試すとき用）。
 set -euo pipefail
-cd "$(dirname "$0")/.."
-name="スキルアプリ"
-app="dist/$name.app"
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+host=0 out="$repo/dist" skills=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --host) host=1 ;;
+    --out) shift; out="$1" ;;
+    -*) echo "使えない指定です: $1" >&2; exit 2 ;;
+    *) skills+=("$(cd "$1" && pwd)") ;;
+  esac
+  shift
+done
+[ ${#skills[@]} -gt 0 ] || { sed -n '2,4p' "$0" >&2; exit 2; }
+mkdir -p "$out"; out="$(cd "$out" && pwd)"
+cd "$repo"
 staging="$(mktemp -d)"
 trap 'rm -rf "$staging"' EXIT
+log() { "$@" > "$staging/$name.log" 2>&1 || { cat "$staging/$name.log" >&2; return 1; }; }
 
-if [ "${1:-}" = "--host" ]; then
-  swift build -c release --product SkillShell
-  cp "$(swift build -c release --show-bin-path)/SkillShell" "$staging/SkillShell"
-else
-  # 2つの種類を別々の場所で同時に作り、最後に1つにまとめる。
-  pids=()
-  for arch in arm64 x86_64; do
-    swift build -c release --product SkillShell --triple "$arch-apple-macosx13.0" --scratch-path ".build/$arch" &
-    pids+=($!)
-  done
-  for pid in "${pids[@]}"; do wait "$pid"; done
-  lipo -create -output "$staging/SkillShell" .build/{arm64,x86_64}/release/SkillShell
-fi
+# 組み立ての道具と、種類ごとのひな形を、別々の場所で同時に作る。変更がなければすぐ終わる。
+pids=()
+name=tool log swift build --product MakeApp & pids+=($!)
+if [ "$host" = 1 ]; then archs=("$(uname -m)"); else archs=(arm64 x86_64); fi
+for arch in "${archs[@]}"; do
+  name="$arch" log swift build -c release --product SkillShell \
+    --triple "$arch-apple-macosx13.0" --scratch-path ".build/$arch" & pids+=($!)
+done
+for pid in "${pids[@]}"; do wait "$pid"; done
+lipo -create -output "$staging/template" $(printf ".build/%s/release/SkillShell " "${archs[@]}")
 
-bundle="$staging/$name.app"
-mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-cp "$staging/SkillShell" "$bundle/Contents/MacOS/SkillShell"
-cp -R Skills "$bundle/Contents/Resources/Skills"
-"$bundle/Contents/MacOS/SkillShell" --write-icon "$bundle/Contents/Resources/AppIcon.icns"
-cat > "$bundle/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleDevelopmentRegion</key><string>ja</string>
-  <key>CFBundleExecutable</key><string>SkillShell</string>
-  <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundleIdentifier</key><string>local.skillshell.app</string>
-  <key>CFBundleName</key><string>$name</string>
-  <key>CFBundleDisplayName</key><string>$name</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
-  <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>NSHighResolutionCapable</key><true/>
-</dict></plist>
-PLIST
-codesign --force --sign - "$bundle"
-codesign --verify --strict "$bundle"
-mkdir -p dist
-rm -rf "$app"
-mv "$bundle" "$app"
-echo "$PWD/$app"
+"$(swift build --show-bin-path)/MakeApp" "$staging/template" "$out" "${skills[@]}"

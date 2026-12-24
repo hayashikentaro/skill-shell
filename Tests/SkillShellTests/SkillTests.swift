@@ -3,15 +3,12 @@ import XCTest
 @testable import SkillShellCore
 
 final class SkillTests: TemporaryFolderTestCase {
-    func testBundledSkillsLoad() throws {
+    func testSampleSkillsLoad() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Skills")
-        let library = SkillLibrary(bundled: root, user: nil)
-        XCTAssertEqual(library.problems, [])
-        XCTAssertEqual(Set(library.skills.map(\.id)), ["polite-mail", "summarize-document"])
-        for skill in library.skills {
-            XCTAssertNotNil(NSImage(systemSymbolName: skill.symbol, accessibilityDescription: nil), skill.symbol)
-        }
+        let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+        XCTAssertGreaterThanOrEqual(folders.count, 2)
+        for folder in folders { XCTAssertNoThrow(try Skill(folder: folder), folder.lastPathComponent) }
     }
 
     func testSkillWithoutManifestGetsDefaultScreen() throws {
@@ -39,21 +36,26 @@ final class SkillTests: TemporaryFolderTestCase {
         XCTAssertTrue(message(#"{"fields":[{"id":"a","type":"choice","label":"x"}]}"#).contains("options"))
         XCTAssertTrue(message(#"{"fields":[{"id":"a","type":"line","label":"x"},{"id":"a","type":"line","label":"y"}]}"#).contains("重複"))
         XCTAssertTrue(message(#"{"uses":["everything"]}"#).contains("uses"))
+        XCTAssertTrue(message(#"{"version":"新版"}"#).contains("version"))
+        XCTAssertTrue(message(#"{"color":"rainbow"}"#).contains("rainbow"))
+        XCTAssertTrue(message(#"{"symbol":"no.such.symbol"}"#).contains("no.such.symbol"))
     }
 
-    func testBrokenSkillIsReportedNotHidden() throws {
-        _ = try skill("good")
-        try write("skills/bad/readme.txt", "x")
-        let library = SkillLibrary(bundled: nil, user: folder.appendingPathComponent("skills"))
-        XCTAssertEqual(library.skills.map(\.id), ["good"])
-        XCTAssertEqual(library.problems.count, 1)
+    func testAppHoldsExactlyOneSkill() throws {
+        let resources = folder.appendingPathComponent("Resources")
+        XCTAssertThrowsError(try Skill.bundled(in: resources))
+        try write("Resources/Skill/one/SKILL.md", "---\nname: one\n---\n")
+        XCTAssertEqual(try Skill.bundled(in: resources).id, "one")
+        try write("Resources/Skill/two/SKILL.md", "---\nname: two\n---\n")
+        XCTAssertThrowsError(try Skill.bundled(in: resources))
     }
 
-    func testAddRefusesToOverwrite() throws {
-        let source = try skill().folder
-        let root = folder.appendingPathComponent("installed")
-        XCTAssertEqual(try SkillLibrary.add(from: source, to: root).id, "demo")
-        XCTAssertThrowsError(try SkillLibrary.add(from: source, to: root))
+    func testAppIDIsStableAndSeparate() throws {
+        let first = try skill("道具"), again = try skill("道具", app: #"{"title":"別の名前"}"#), other = try skill("道具2")
+        XCTAssertEqual(first.appID, again.appID)
+        XCTAssertNotEqual(first.appID, other.appID)
+        XCTAssertNotNil(first.appID.range(of: "^[a-z0-9.]+$", options: .regularExpression))
+        XCTAssertNotEqual(Storage(appID: first.appID).runs, Storage(appID: other.appID).runs)
     }
 
     func testResultBlocks() {
