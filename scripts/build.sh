@@ -24,7 +24,7 @@ log() { "$@" > "$staging/$name.log" 2>&1 || { cat "$staging/$name.log" >&2; retu
 # 組み立ての道具と、種類ごとのひな形を、別々の場所で同時に作る。変更がなければすぐ終わる。
 pids=()
 name=tool log swift build --product MakeApp & pids+=($!)
-if [ "$host" = 1 ]; then archs=("$(uname -m)"); else archs=(arm64 x86_64); fi
+if [ "$host" = 1 ]; then archs=("$([ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] && echo arm64 || echo x86_64)"); else archs=(arm64 x86_64); fi
 for arch in "${archs[@]}"; do
   name="$arch" log swift build -c release --product SkillShell \
     --triple "$arch-apple-macosx13.0" --scratch-path ".build/$arch" & pids+=($!)

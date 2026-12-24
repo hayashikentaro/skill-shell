@@ -89,12 +89,24 @@ public final class RunFolder {
                 parts.append("■ \(field.label)\n\(text.trimmingCharacters(in: .whitespacesAndNewlines))")
             case .toggle(let flag):
                 parts.append("■ \(field.label)\n\(flag ? "はい" : "いいえ")")
+            case .files(let urls) where !field.copy:
+                let names = urls.map { "- \($0.lastPathComponent)（名前だけ。中身は渡していません）" }
+                parts.append("■ \(field.label)\n\(names.joined(separator: "\n"))")
             case .files(let urls):
                 let names = try urls.flatMap(copyIn).map { "- \(Self.inputName)/\($0.lastPathComponent)" }
                 parts.append("■ \(field.label)\n\(names.joined(separator: "\n"))")
             }
         }
         return parts.isEmpty ? "入力はありません。" : "以下は、使う人が画面で入力した内容です。\n\n" + parts.joined(separator: "\n\n")
+    }
+
+    /// AIの前に動かした処理の結果を、スキルに渡す文章にする。
+    public func prepared(log: String) -> String {
+        let names = outputs().map { "- \($0.lastPathComponent)" }
+        // 場所は使う人に見せないので、AIにも伝えない。
+        let log = log.replacingOccurrences(of: work.path, with: "作業フォルダ")
+        return (names.isEmpty ? "" : "\n\n■ 用意されたファイル\n\(names.joined(separator: "\n"))")
+            + (log.isEmpty ? "" : "\n\n■ 用意したときのお知らせ\n\(log.suffix(4000))")
     }
 
     private func copyIn(_ source: URL) throws -> [URL] {

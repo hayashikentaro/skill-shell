@@ -16,6 +16,7 @@ final class RunModel: ObservableObject {
     let skill: Skill
     private let storage: Storage
     private let locate: () -> URL?
+    private let tools: [URL]
     var onSignedOut: (() -> Void)?
 
     @Published var phase: Phase = .form
@@ -29,11 +30,14 @@ final class RunModel: ObservableObject {
 
     private var session: ClaudeSession?
     private var folder: RunFolder?
+    private var steps: StepRunner?
 
-    init(skill: Skill, storage: Storage, locate: @escaping () -> URL? = { ClaudeCommand.locate() }) {
+    init(skill: Skill, storage: Storage, locate: @escaping () -> URL? = { ClaudeCommand.locate() },
+         tools: [URL] = StepRunner.standardFolders) {
         self.skill = skill
         self.storage = storage
         self.locate = locate
+        self.tools = tools
         values = Self.initialValues(skill.fields)
     }
 
@@ -75,6 +79,7 @@ final class RunModel: ObservableObject {
             if let problem = RunFolder.reject(url, field: field, uses: skill.uses) {
                 problems.append(problem)
             } else {
+                if !field.multiple { current = [] }
                 current.append(url)
             }
         }
@@ -98,16 +103,41 @@ final class RunModel: ObservableObject {
             session.onEvent = { [weak self] event in
                 MainActor.assumeIsolated { self?.receive(event) }
             }
-            self.session = session
             begin("準備しています")
             result = ""
             files = []
-            try session.start(prompt: prompt)
+            perform(skill.before) { [weak self] log in
+                self?.session = session
+                try session.start(prompt: prompt + (self?.skill.before.isEmpty == false ? folder.prepared(log: log) : ""))
+            }
         } catch {
             end()
             phase = .form
             warning = error.localizedDescription
         }
+    }
+
+    /// アプリ自身の処理を動かす。失敗したら、その理由を出して終わる。
+    private func perform(_ list: [Step], then next: @escaping (String) throws -> Void) {
+        guard let folder, !list.isEmpty else { return attempt { try next("") } }
+        let runner = StepRunner(folders: tools)
+        steps = runner
+        runner.onLabel = { [weak self] label in MainActor.assumeIsolated { self?.activity = label; self?.draft = "" } }
+        runner.onLine = { [weak self] line in MainActor.assumeIsolated { self?.draft = line } }
+        runner.run(list, work: folder.work, fields: skill.fields, values: values) { [weak self] outcome in
+            MainActor.assumeIsolated {
+                guard let self, self.steps === runner else { return }
+                self.steps = nil
+                switch outcome {
+                case .success(let log): self.attempt { try next(log) }
+                case .failure(let error): self.fail(.other(error.message))
+                }
+            }
+        }
+    }
+
+    private func attempt(_ work: () throws -> Void) {
+        do { try work() } catch { fail(.other(error.localizedDescription)) }
     }
 
     func followUp(_ text: String) {
@@ -133,7 +163,13 @@ final class RunModel: ObservableObject {
     }
 
     func cancel() {
-        guard isWorking, let session else { return }
+        guard isWorking else { return }
+        if let steps {
+            steps.cancel()
+            self.steps = nil
+            return interrupted()
+        }
+        guard let session else { return }
         activity = "中止しています"
         phase = .running
         session.interrupt()
@@ -161,6 +197,8 @@ final class RunModel: ObservableObject {
 
     /// 裏で動いているものを終わらせ、複製を片づける。結果は残る。
     func end() {
+        steps?.cancel()
+        steps = nil
         session?.stop()
         session = nil
         folder?.cleanUp()
@@ -175,7 +213,8 @@ final class RunModel: ObservableObject {
     }
 
     private func interrupted() {
-        phase = result.isEmpty && files.isEmpty ? .form : .done
+        // 続きを頼めるのは、AIとの会話が残っているときだけ。
+        if result.isEmpty || session == nil { back() } else { phase = .done }
     }
 
     private func receive(_ event: SessionEvent) {
@@ -192,11 +231,14 @@ final class RunModel: ObservableObject {
             phase = .permission(id: id, title: title, detail: detail, remember: remember)
             NSApp?.requestUserAttention(.informationalRequest)
         case .finished(let text):
-            result = text
-            files = folder?.outputs() ?? []
-            folder?.keep(text: text)
-            phase = .done
-            NSApp?.requestUserAttention(.informationalRequest)
+            perform(skill.after) { [weak self] _ in
+                guard let self else { return }
+                self.result = text
+                self.files = self.folder?.outputs() ?? []
+                self.folder?.keep(text: text)
+                self.phase = .done
+                NSApp?.requestUserAttention(.informationalRequest)
+            }
         case .interrupted:
             files = folder?.outputs() ?? []
             interrupted()

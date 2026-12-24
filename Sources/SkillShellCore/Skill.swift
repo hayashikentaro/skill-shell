@@ -21,10 +21,15 @@ public struct Field: Decodable, Equatable, Identifiable, Sendable {
     public var options: [String]
     public var initial: String?
     public var extensions: [String]?
+    /// ファイルをいくつも入れられるか。
+    public var multiple: Bool
+    /// AIに複製を渡すか。false なら、AIには名前だけを伝える。
+    public var copy: Bool
 
     public init(
         id: String, type: Kind, label: String, help: String? = nil, placeholder: String? = nil,
-        required: Bool = false, options: [String] = [], initial: String? = nil, extensions: [String]? = nil
+        required: Bool = false, options: [String] = [], initial: String? = nil, extensions: [String]? = nil,
+        multiple: Bool = true, copy: Bool = true
     ) {
         self.id = id
         self.type = type
@@ -35,10 +40,12 @@ public struct Field: Decodable, Equatable, Identifiable, Sendable {
         self.options = options
         self.initial = initial
         self.extensions = extensions
+        self.multiple = multiple
+        self.copy = copy
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, type, label, help, placeholder, required, options, extensions
+        case id, type, label, help, placeholder, required, options, extensions, multiple, copy
         case initial = "default"
     }
 
@@ -52,6 +59,8 @@ public struct Field: Decodable, Equatable, Identifiable, Sendable {
         required = try c.decodeIfPresent(Bool.self, forKey: .required) ?? false
         options = try c.decodeIfPresent([String].self, forKey: .options) ?? []
         extensions = try c.decodeIfPresent([String].self, forKey: .extensions)?.map { $0.lowercased() }
+        multiple = try c.decodeIfPresent(Bool.self, forKey: .multiple) ?? true
+        copy = try c.decodeIfPresent(Bool.self, forKey: .copy) ?? true
         if let flag = try? c.decodeIfPresent(Bool.self, forKey: .initial) {
             initial = flag ? "true" : "false"
         } else {
@@ -72,6 +81,8 @@ public struct SkillManifest: Decodable, Equatable, Sendable {
     public var uses: [Capability]?
     public var model: String?
     public var followUps: [String]?
+    public var before: [Step]?
+    public var after: [Step]?
 
     public init() {}
 }
@@ -96,6 +107,9 @@ public struct Skill: Identifiable, Equatable, Sendable {
     public let uses: Set<Capability>
     public let model: String?
     public let followUps: [String]
+    /// AIの前に1回、AIが終わるたびに1回、アプリが動かす処理。
+    public let before: [Step]
+    public let after: [Step]
 
     /// `app.json` がないスキルに使う、文章とファイルだけの画面。
     public static let defaultFields = [
@@ -131,6 +145,8 @@ public struct Skill: Identifiable, Equatable, Sendable {
         uses = Set(manifest.uses ?? [])
         model = manifest.model
         followUps = manifest.followUps ?? ["もう少し短く", "もう少し詳しく"]
+        before = manifest.before ?? []
+        after = manifest.after ?? []
 
         if version.range(of: #"^\d+(\.\d+){0,2}$"#, options: .regularExpression) == nil {
             throw SkillError("app.json の version は「1.0」のように、数字と点で書いてください。")
@@ -140,6 +156,21 @@ public struct Skill: Identifiable, Equatable, Sendable {
         }
         if NSImage(systemSymbolName: symbol, accessibilityDescription: nil) == nil {
             throw SkillError("app.json の symbol「\(symbol)」が見つかりません。")
+        }
+        let known = Step.placeholders(for: fields)
+        for step in before + after {
+            guard let name = step.run.first, !name.isEmpty, !name.contains("/") else {
+                throw SkillError("app.json の「\(step.label)」の run は、道具の名前から書いてください（場所は書けません）。")
+            }
+            for argument in step.run.dropFirst() {
+                var rest = Substring(argument)
+                while let range = rest.range(of: #"\{[^}]*\}"#, options: .regularExpression) {
+                    guard known.contains(String(rest[range])) else {
+                        throw SkillError("app.json の「\(step.label)」にある \(rest[range]) は使えません。使えるもの：\(known.joined(separator: " "))")
+                    }
+                    rest = rest[range.upperBound...]
+                }
+            }
         }
         var seen = Set<String>()
         for field in fields {

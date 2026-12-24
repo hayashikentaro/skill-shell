@@ -180,7 +180,7 @@ private struct FilesInput: View {
 
     private func choose() {
         let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = true
+        panel.allowsMultipleSelection = field.multiple
         panel.canChooseDirectories = false
         panel.prompt = "選ぶ"
         if panel.runModal() == .OK { run.addFiles(panel.urls, to: field) }
