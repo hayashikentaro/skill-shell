@@ -55,3 +55,7 @@ SKILLSHELL_SHOTS=/tmp/shots swift test --filter ScreenTests       # 各画面を
 
 - `claude` とのやり取り（`--permission-prompt-tool stdio` の `control_request`）は、公式の文書に形式の説明が見当たらず、2.1.358 の実際の動きに合わせている。`claude` の更新後に動かなくなったら、まず `LiveTests` で確かめる。
 - 公式の文書には、`claude -p` の標準を、契約のログインを使わない `--bare` に変える予定とある（時期の記載なし）。変わったら、起動の引数を直す必要がある。
+
+## ライセンス
+
+[MIT](LICENSE)
