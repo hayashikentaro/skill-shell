@@ -1,0 +1,13 @@
+{
+  "title": "資料を短くまとめる",
+  "summary": "PDFやWord、写真を入れると、要点とやることを抜き出します。",
+  "symbol": "doc.text.magnifyingglass",
+  "color": "green",
+  "button": "まとめる",
+  "fields": [
+    { "id": "files", "type": "files", "label": "資料", "required": true, "extensions": ["pdf", "docx", "doc", "rtf", "txt", "md", "csv", "png", "jpg", "jpeg"] },
+    { "id": "focus", "type": "line", "label": "特に知りたいこと", "placeholder": "例：いつまでに何を出せばよいか" },
+    { "id": "save", "type": "toggle", "label": "ファイルにも保存する", "default": false }
+  ],
+  "followUps": ["もっと短く", "もう少し詳しく", "やさしい言葉で"]
+}

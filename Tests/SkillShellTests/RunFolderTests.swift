@@ -1,0 +1,97 @@
+import XCTest
+@testable import SkillShellCore
+
+final class RunFolderTests: TemporaryFolderTestCase {
+    func testPromptCopiesFilesAndKeepsOriginals() throws {
+        let skill = try skill()
+        let first = try write("a/memo.txt", "一"), second = try write("b/memo.txt", "二")
+        let run = try RunFolder(skill: skill, storage: storage)
+        let prompt = try run.prompt(fields: skill.fields, values: ["request": .text(" お願い "), "files": .files([first, second])])
+        XCTAssertTrue(prompt.contains("■ お願いしたいこと\nお願い"))
+        XCTAssertTrue(prompt.contains("- 入力/memo.txt\n- 入力/memo 2.txt"))
+        XCTAssertEqual(run.outputs(), [])
+
+        try "変更後の文章".write(to: run.work.appendingPathComponent("入力/memo.txt"), atomically: true, encoding: .utf8)
+        try "成果".write(to: run.work.appendingPathComponent("まとめ.md"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(Set(run.outputs().map(\.lastPathComponent)), ["memo.txt", "まとめ.md"])
+        XCTAssertEqual(try String(contentsOf: first, encoding: .utf8), "一")
+
+        run.cleanUp()
+        XCTAssertEqual(Set(run.outputs().map(\.lastPathComponent)), ["memo.txt", "まとめ.md"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: run.work.appendingPathComponent("入力/memo 2.txt").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: run.plugin.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: second.path))
+    }
+
+    func testCleanUpRemovesEmptyRunButKeepsText() throws {
+        let skill = try skill()
+        let empty = try RunFolder(skill: skill, storage: storage)
+        empty.cleanUp()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: empty.root.path))
+        let kept = try RunFolder(skill: skill, storage: storage)
+        kept.keep(text: "結果")
+        kept.cleanUp()
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: kept.root.path), ["結果.txt"])
+    }
+
+    func testWordFileBecomesText() throws {
+        let source = try write("元.txt", "会議は12月28日です。")
+        let word = folder.appendingPathComponent("案内.docx")
+        let convert = try Process.run(URL(fileURLWithPath: "/usr/bin/textutil"),
+                                      arguments: ["-convert", "docx", "-inputencoding", "UTF-8", "-output", word.path, source.path])
+        convert.waitUntilExit()
+        let skill = try skill()
+        let run = try RunFolder(skill: skill, storage: storage)
+        let prompt = try run.prompt(fields: skill.fields, values: ["files": .files([word])])
+        XCTAssertTrue(prompt.contains("入力/案内.docx.txt"))
+        let text = try String(contentsOf: run.work.appendingPathComponent("入力/案内.docx.txt"), encoding: .utf8)
+        XCTAssertTrue(text.contains("会議は12月28日です。"))
+        XCTAssertEqual(run.outputs(), [])
+    }
+
+    func testRejectExplainsUnreadableFiles() throws {
+        let excel = try write("表.xlsx", ""), text = try write("a.txt", "")
+        let open = Field(id: "f", type: .files, label: "x")
+        XCTAssertTrue(RunFolder.reject(excel, field: open, uses: [])?.contains("ExcelでPDF") == true)
+        XCTAssertNil(RunFolder.reject(excel, field: open, uses: [.commands]))
+        XCTAssertNil(RunFolder.reject(text, field: open, uses: []))
+        XCTAssertNotNil(RunFolder.reject(text, field: Field(id: "f", type: .files, label: "x", extensions: ["pdf"]), uses: []))
+        XCTAssertTrue(RunFolder.reject(folder, field: open, uses: [])?.contains("フォルダ") == true)
+    }
+
+    func testPolicyKeepsFilesInside() throws {
+        let work = folder.appendingPathComponent("work"), skills = folder.appendingPathComponent("skills")
+        try write("work/a.txt", ""); try write("skills/x.md", ""); try write("secret/s.txt", "")
+        try FileManager.default.createSymbolicLink(at: work.appendingPathComponent("link"), withDestinationURL: folder.appendingPathComponent("secret"))
+        let policy = PermissionPolicy(work: work, readable: [skills], uses: [])
+        func decide(_ tool: String, _ path: String) -> Bool { policy.decide(tool: tool, input: ["file_path": path]) == .allow }
+        XCTAssertTrue(decide("Write", work.path + "/新しい/b.txt"))
+        XCTAssertTrue(decide("Write", "相対.txt"))
+        XCTAssertFalse(decide("Write", work.path + "/../secret/new.txt"))
+        XCTAssertFalse(decide("Write", work.path + "/link/new.txt"))
+        XCTAssertFalse(decide("Write", work.path + "-other/new.txt"))
+        XCTAssertFalse(decide("Write", skills.path + "/x.md"))
+        XCTAssertTrue(decide("Read", skills.path + "/x.md"))
+        XCTAssertFalse(decide("Read", folder.path + "/secret/s.txt"))
+    }
+
+    func testPolicyAsksOnlyForDeclaredTools() {
+        let none = PermissionPolicy(work: folder, readable: [], uses: [])
+        for tool in ["Bash", "WebSearch", "WebFetch", "mcp__x__y"] {
+            guard case .deny = none.decide(tool: tool, input: ["command": "ls", "url": "https://example.com"]) else {
+                return XCTFail(tool)
+            }
+        }
+        var web = PermissionPolicy(work: folder, readable: [], uses: [.web, .commands])
+        guard case .ask(_, _, "example.com") = web.decide(tool: "WebFetch", input: ["url": "https://example.com/a"]) else {
+            return XCTFail("確認が出ない")
+        }
+        web.allowedHosts = ["example.com"]
+        XCTAssertEqual(web.decide(tool: "WebFetch", input: ["url": "https://example.com/b"]), .allow)
+        guard case .deny = web.decide(tool: "WebFetch", input: ["url": "file:///etc/passwd"]) else { return XCTFail("file") }
+        guard case .ask(_, let detail, nil) = web.decide(tool: "Bash", input: ["command": "ls", "description": "一覧"]) else {
+            return XCTFail("Bash")
+        }
+        XCTAssertTrue(detail.contains("ls") && detail.contains("一覧"))
+    }
+}

@@ -1,0 +1,13 @@
+{
+  "title": "丁寧なメール",
+  "summary": "伝えたいことを書くと、そのまま送れるメールにします。",
+  "symbol": "envelope.fill",
+  "color": "blue",
+  "button": "メールを作る",
+  "fields": [
+    { "id": "points", "type": "text", "label": "伝えたいこと", "placeholder": "例：納品が2日遅れて12月28日になる。おわびしたい。", "required": true },
+    { "id": "to", "type": "line", "label": "相手の名前", "placeholder": "例：山田商事の田中様" },
+    { "id": "relation", "type": "choice", "label": "相手との関係", "options": ["取引先", "上司・先輩", "学校・役所", "知人"], "default": "取引先" }
+  ],
+  "followUps": ["もう少し短く", "もっとやわらかく", "もっと丁寧に"]
+}
