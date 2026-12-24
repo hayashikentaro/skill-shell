@@ -1,0 +1,12 @@
+{
+  "title": "文章を要約",
+  "summary": "長い文章を貼り付けると、要点だけにします。",
+  "symbol": "text.append",
+  "color": "purple",
+  "button": "要約する",
+  "version": "1.0",
+  "fields": [
+    { "id": "text", "type": "text", "label": "文章", "placeholder": "ここに文章を貼り付けてください", "required": true }
+  ],
+  "followUps": ["1行で", "もっと短く", "もう少し詳しく", "やさしい言葉で"]
+}
