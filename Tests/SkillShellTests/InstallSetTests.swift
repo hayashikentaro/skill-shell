@@ -45,11 +45,15 @@ final class InstallSetTests: TemporaryFolderTestCase {
         XCTAssertFalse(prompt.contains("もう受け取っています"))
     }
 
-    func testToolsNeedAnInstallGuide() throws {
-        let app = #"{"title":"道具つき","before":[{"label":"x","run":["mytool"]}]}"#
+    func testToolsNeedAnInstaller() throws {
+        let app = #"{"title":"道具つき","setup":"約30MBを取得します。","before":[{"label":"x","run":["mytool"]}]}"#
         XCTAssertThrowsError(try make(try skill("t", app: app))) { XCTAssertTrue($0.localizedDescription.contains("mytool")) }
-        try write("skills/t/install.md", "- 道具を入れる手順\n")
-        XCTAssertTrue(try make(try skill("t", app: app)).prompt.contains("6. アプリが使う道具を入れる\n   - 道具を入れる手順"))
+        try write("skills/t/install.sh", "#!/bin/bash\n")
+        let (set, prompt) = try make(try skill("t", app: app))
+        XCTAssertTrue(prompt.contains("約30MBを取得します。") && prompt.contains("「準備をはじめる」"))
+        XCTAssertFalse(prompt.contains("install.sh"), "入れる手順は、貼る人に見せない")
+        let inside = set.deletingLastPathComponent().appendingPathComponent("道具つき.app/Contents/Resources/Skill/t/install.sh")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: inside.path))
     }
 
     /// 決めた順に答えを返す偽の `claude`。

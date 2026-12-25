@@ -8,21 +8,80 @@ final class AppModel: ObservableObject {
         skill: Result { try Skill.bundled(in: Bundle.main.resourceURL) },
         storage: Storage(appID: Bundle.main.bundleIdentifier ?? "local.skillshell"))
 
-    /// nil の間は確認中。
-    @Published private(set) var status: ClaudeCommand.Status?
-    let run: Result<RunModel, Error>
-    private let storage: Storage
-
-    init(skill: Result<Skill, Error>, storage: Storage, status: ClaudeCommand.Status? = nil) {
-        self.storage = storage
-        self.status = status
-        run = skill.map { RunModel(skill: $0, storage: storage) }
-        (try? run.get())?.onSignedOut = { [weak self] in self?.status = .signedOut }
+    /// 使い始める前の状態。
+    enum Gate: Equatable {
+        case checking
+        case needed([Setup.Need])
+        case preparing(Setup.Progress)
+        case failed(String)
+        case ready
     }
 
-    func check() async {
-        status = nil
-        status = await ClaudeCommand.check()
+    @Published private(set) var gate: Gate
+    let run: Result<RunModel, Error>
+    private let storage: Storage
+    private let makeSetup: (Skill) -> Setup
+    private var setup: Setup?
+    private var updating = false
+
+    init(skill: Result<Skill, Error>, storage: Storage, gate: Gate = .checking, setup: ((Skill) -> Setup)? = nil) {
+        self.storage = storage
+        self.gate = gate
+        makeSetup = setup ?? { Setup(skill: $0, storage: storage) }
+        run = skill.map { RunModel(skill: $0, storage: storage) }
+        (try? run.get())?.onSignedOut = { [weak self] in Task { await self?.check(signedOut: true) } }
+    }
+
+    /// 足りないものがあるかを確かめる。使っている途中でログインが切れたときは `signedOut` を付ける。
+    func check(signedOut: Bool = false) async {
+        guard let skill = try? run.get().skill else { return }
+        gate = .checking
+        let setup = makeSetup(skill)
+        let (needs, problem) = await setup.needs()
+        if let problem { gate = .failed(problem) } else if !needs.isEmpty { gate = .needed(needs) }
+        else if signedOut { gate = .needed([.login]) }
+        else if setup.toolsAreOld { start([.tools], updating: true) } else { gate = .ready }
+    }
+
+    /// 足りないものを確かめ直してから用意する。前に途中で止まっていても、続きから進む。
+    func prepare() {
+        guard let skill = try? run.get().skill else { return }
+        let expired = gate == .needed([.login])
+        stopSetup()
+        gate = .checking
+        Task {
+            let (needs, problem) = await makeSetup(skill).needs()
+            guard gate == .checking else { return }
+            if let problem { gate = .failed(problem) } else { start(needs.isEmpty && expired ? [.login] : needs) }
+        }
+    }
+
+    /// `updating` は、アプリが新しくなったときの道具の入れ直し。失敗しても、今ある道具で使い始められる。
+    private func start(_ needs: [Setup.Need], updating: Bool = false) {
+        guard !needs.isEmpty, let skill = try? run.get().skill else { return gate = .ready }
+        let setup = makeSetup(skill)
+        self.setup = setup
+        self.updating = updating
+        setup.run(needs) { [weak self] progress in
+            MainActor.assumeIsolated { self?.gate = .preparing(progress) }
+        } completion: { [weak self] outcome in
+            MainActor.assumeIsolated {
+                self?.setup = nil
+                if case .failure(let error) = outcome, !updating { self?.gate = .failed(error.message) } else { self?.gate = .ready }
+                NSApp?.activate(ignoringOtherApps: true) // ブラウザから、アプリに戻す。
+            }
+        }
+    }
+
+    func stopPreparing() {
+        stopSetup()
+        // 入れ直しをやめたときは、今ある道具のまま使い始める。
+        if updating { gate = .ready } else { Task { await check() } }
+    }
+
+    private func stopSetup() {
+        setup?.cancel()
+        setup = nil
     }
 
     /// 実行中なら、やめてよいかを聞く。
@@ -41,7 +100,10 @@ final class AppModel: ObservableObject {
         (try? run.get())?.reset()
     }
 
-    func end() { (try? run.get())?.end() }
+    func end() {
+        stopSetup()
+        (try? run.get())?.end()
+    }
 
     func showRuns() {
         try? FileManager.default.createDirectory(at: storage.runs, withIntermediateDirectories: true)

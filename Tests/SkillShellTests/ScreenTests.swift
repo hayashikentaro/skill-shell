@@ -29,12 +29,18 @@ final class ScreenTests: TemporaryFolderTestCase {
 
     func testFirstScreens() async throws {
         let skill = Result { try Skill(folder: bundled.appendingPathComponent("polite-mail")) }
-        for (name, status) in [("1-open", ClaudeCommand.Status.ready(folder)), ("2-setup", .signedOut)] {
-            let model = AppModel(skill: skill, storage: storage, status: status)
+        let gates: [(String, AppModel.Gate)] = [
+            ("1-open", .ready), ("2-setup", .needed([.claude, .tools, .login])), ("2-setup-login", .needed([.login])),
+            ("2-setup-working", .preparing(.init(need: .tools, detail: "部品を取得しています… 42%"))),
+            ("2-setup-browser", .preparing(.init(need: .login, detail: ""))),
+            ("2-setup-failed", .failed("必要なものを取得できませんでした。インターネットの接続を確かめて、もう一度試してください。")),
+        ]
+        for (name, gate) in gates {
+            let model = AppModel(skill: skill, storage: storage, gate: gate)
             try await shoot(name, RootView().environmentObject(model))
             try await shoot(name + "-dark", RootView().environmentObject(model), dark: true)
         }
-        let broken = AppModel(skill: Result { try Skill.bundled(in: nil) }, storage: storage, status: .ready(folder))
+        let broken = AppModel(skill: Result { try Skill.bundled(in: nil) }, storage: storage, gate: .ready)
         try await shoot("0-broken", RootView().environmentObject(broken))
     }
 

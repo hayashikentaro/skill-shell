@@ -37,7 +37,7 @@ command="$HOME/.local/bin/$name"
 mark="# skill-shell のアプリの install.sh が作ったファイル"
 
 stop() { echo "入れられませんでした：$1" >&2; exit 1; }
-trap 'echo "途中で止まりました。インターネットの接続を確かめて、もう一度動かしてください。" >&2' ERR
+trap 'echo "途中で止まりました。インターネットの接続を確かめて、もう一度試してください。" >&2' ERR
 
 if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then url="$ARM_URL" sha="$ARM_SHA"; else url="$INTEL_URL" sha="$INTEL_SHA"; fi
 [ -n "$url" ] || stop "この種類の Mac では使えません。"

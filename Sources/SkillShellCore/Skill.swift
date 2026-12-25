@@ -83,6 +83,7 @@ public struct SkillManifest: Decodable, Equatable, Sendable {
     public var followUps: [String]?
     public var before: [Step]?
     public var after: [Step]?
+    public var setup: String?
 
     public init() {}
 }
@@ -110,6 +111,10 @@ public struct Skill: Identifiable, Equatable, Sendable {
     /// AIの前に1回、AIが終わるたびに1回、アプリが動かす処理。
     public let before: [Step]
     public let after: [Step]
+    /// 初回の準備の画面に添える一言。取得する量や、かかる時間など。
+    public let setup: String?
+    /// `before` と `after` で使う道具の名前。
+    public var tools: [String] { Set((before + after).compactMap(\.run.first)).sorted() }
 
     /// `app.json` がないスキルに使う、文章とファイルだけの画面。
     public static let defaultFields = [
@@ -147,6 +152,7 @@ public struct Skill: Identifiable, Equatable, Sendable {
         followUps = manifest.followUps ?? ["もう少し短く", "もう少し詳しく"]
         before = manifest.before ?? []
         after = manifest.after ?? []
+        setup = manifest.setup
 
         if version.range(of: #"^\d+(\.\d+){0,2}$"#, options: .regularExpression) == nil {
             throw SkillError("app.json の version は「1.0」のように、数字と点で書いてください。")

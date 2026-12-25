@@ -96,11 +96,6 @@ final class SessionTests: TemporaryFolderTestCase {
         XCTAssertTrue(result["PATH"]?.hasPrefix("/h/.local/bin:") == true)
     }
 
-    func testLoginCommandUsesTheFoundPlace() {
-        XCTAssertEqual(ClaudeCommand.loginCommand(URL(fileURLWithPath: "/opt/homebrew/bin/claude")), "/opt/homebrew/bin/claude auth login")
-        XCTAssertEqual(ClaudeCommand.loginCommand(URL(fileURLWithPath: "/a b/claude")), "'/a b/claude' auth login")
-    }
-
     func testRequiredFieldsBlockStart() throws {
         let run = RunModel(skill: try skill("req", app: #"{"fields":[{"id":"a","type":"line","label":"名前","required":true}]}"#), storage: storage)
         XCTAssertEqual(run.missing, "「名前」を入れてください")

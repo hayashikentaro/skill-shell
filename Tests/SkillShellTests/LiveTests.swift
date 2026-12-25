@@ -29,6 +29,36 @@ final class LiveTests: TemporaryFolderTestCase {
         guard case .ready = status else { return XCTFail("\(status)") }
     }
 
+    /// 公式の導入スクリプトを、空のホームで本当に動かす（約200MBを取得する）。ログインは、ページを開くところまで。
+    func testOfficialInstallerAndLoginInEmptyHome() async throws {
+        let home = folder.appendingPathComponent("空の ホーム"), bin = home.appendingPathComponent(".local/bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let opened = home.appendingPathComponent("opened")
+        try "#!/bin/bash\necho \"${1%%\\?*}\" > '\(opened.path)'\n".write(to: bin.appendingPathComponent("open"), atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.appendingPathComponent("open").path)
+
+        let model = AppModel(skill: .success(try bundled("polite-mail")), storage: storage) { [storage] in
+            Setup(skill: $0, storage: storage, home: home, folders: [bin])
+        }
+        await model.check()
+        XCTAssertEqual(model.gate, .needed([.claude, .login]))
+        model.prepare()
+        let start = Date()
+        while !FileManager.default.fileExists(atPath: opened.path), Date().timeIntervalSince(start) < 240 {
+            if case .failed(let text) = model.gate { return XCTFail(text) }
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        print("LIVE 導入からログインまで", Date().timeIntervalSince(start), try String(contentsOf: opened, encoding: .utf8))
+        try await Task.sleep(nanoseconds: 3_000_000_000)
+        XCTAssertEqual(model.gate, .preparing(.init(need: .login, detail: "")), "承認されるまで待つ")
+        model.stopPreparing()
+        while model.gate == .checking { try await Task.sleep(nanoseconds: 50_000_000) }
+        while model.gate == .preparing(.init(need: .login, detail: "")) { try await Task.sleep(nanoseconds: 50_000_000) }
+        while model.gate == .checking { try await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertEqual(model.gate, .needed([.login]))
+        XCTAssertNotNil(ClaudeCommand.locate(home: home))
+    }
+
     func testPoliteMail() async throws {
         let run = RunModel(skill: try bundled("polite-mail"), storage: storage)
         run.values["points"] = .text("納品が2日遅れて12月28日になる。おわびしたい。")

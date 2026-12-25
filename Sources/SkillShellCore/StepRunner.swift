@@ -42,6 +42,7 @@ public final class StepRunner {
     public var onLine: ((String) -> Void)?
 
     private let folders: [URL]
+    private let environment: [String: String]
     private var process: Process?
     private var log: [String] = []
     private var lastPlain = ""
@@ -49,12 +50,17 @@ public final class StepRunner {
     private var cancelled = false
 
     /// 画面から起動したアプリにはシェルのPATHが渡らないため、道具の入る場所を直接見る。
-    public static var standardFolders: [URL] {
-        [FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin"),
+    public static var standardFolders: [URL] { folders(home: FileManager.default.homeDirectoryForCurrentUser) }
+
+    static func folders(home: URL) -> [URL] {
+        [home.appendingPathComponent(".local/bin"),
          URL(fileURLWithPath: "/opt/homebrew/bin"), URL(fileURLWithPath: "/usr/local/bin")]
     }
 
-    public init(folders: [URL] = StepRunner.standardFolders) { self.folders = folders }
+    public init(folders: [URL] = StepRunner.standardFolders, environment: [String: String] = ClaudeCommand.environment()) {
+        self.folders = folders
+        self.environment = environment
+    }
 
     public func run(_ steps: [Step], work: URL, fields: [Field], values: [String: FieldValue],
                     completion: @escaping (Result<String, SkillError>) -> Void) {
@@ -82,7 +88,7 @@ public final class StepRunner {
         cancelled = true
         onLabel = nil
         onLine = nil
-        if process?.isRunning == true { process?.terminate() }
+        if let process, process.isRunning { ProcessTree.terminate(process.processIdentifier) }
     }
 
     private func start(_ tool: URL, _ arguments: [String], work: URL, done: @escaping (SkillError?) -> Void) {
@@ -92,7 +98,7 @@ public final class StepRunner {
         process.executableURL = tool
         process.arguments = arguments
         process.currentDirectoryURL = work
-        process.environment = ClaudeCommand.environment().merging(["PYTHONUNBUFFERED": "1"]) { $1 }
+        process.environment = environment.merging(["PYTHONUNBUFFERED": "1"]) { $1 }
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
         process.standardError = output

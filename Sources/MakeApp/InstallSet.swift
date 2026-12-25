@@ -6,14 +6,9 @@ import SkillShellCore
 enum InstallSet {
     static let promptName = "Claudeに貼る文章.txt"
 
-    /// 道具を使うスキルに添える、道具の入れ方。貼る文章にそのまま入る。
-    static let toolGuideName = "install.md"
-
     static func make(app: URL, skill: Skill, into output: URL, url: String?) throws -> URL {
-        let guide = try? String(contentsOf: skill.folder.appendingPathComponent(toolGuideName), encoding: .utf8)
-        let tools = Set((skill.before + skill.after).compactMap(\.run.first)).sorted()
-        if !tools.isEmpty, guide == nil {
-            throw SkillError("このアプリは「\(tools.joined(separator: "」「"))」を使います。受け取った人のMacへの入れ方を、スキルのフォルダの \(toolGuideName) に書いてください。")
+        if !skill.tools.isEmpty, !FileManager.default.fileExists(atPath: skill.folder.appendingPathComponent(Setup.installerName).path) {
+            throw SkillError("このアプリは「\(skill.tools.joined(separator: "」「"))」を使います。使う人のMacに入れるスクリプトを、スキルのフォルダの \(Setup.installerName) に書いてください。")
         }
 
         let name = app.deletingPathExtension().lastPathComponent
@@ -30,7 +25,7 @@ enum InstallSet {
         // 実行ファイルには、ほかの全ファイルの指紋も署名として入っている。
         // だから、その指紋と codesign の確認だけで、zipがなくてもアプリ全体が同じだとわかる。
         try prompt(skill: skill, name: name, digest: digest(of: zip),
-                   program: digest(of: app.appendingPathComponent("Contents/MacOS/SkillShell")), url: url, tools: guide)
+                   program: digest(of: app.appendingPathComponent("Contents/MacOS/SkillShell")), url: url)
             .write(to: folder.appendingPathComponent(promptName), atomically: true, encoding: .utf8)
         return folder
     }
@@ -39,7 +34,7 @@ enum InstallSet {
         SHA256.hash(data: try Data(contentsOf: file)).map { String(format: "%02x", $0) }.joined()
     }
 
-    static func prompt(skill: Skill, name: String, digest: String, program: String, url: String?, tools: String?) -> String {
+    static func prompt(skill: Skill, name: String, digest: String, program: String, url: String?) -> String {
         let source = url.map {
             "次の場所から「\(name).zip」を、`curl -fL` で一時フォルダに取得してください。\n   \($0)"
         } ?? "「\(name).zip」は、もう受け取っています。「ダウンロード」フォルダとデスクトップを探してください。Safariで受け取ると自動で開かれ、「\(name).app」だけが残っていることがあります。どちらもなければ、どこに保存したかを私に聞いてください。"
@@ -48,7 +43,8 @@ enum InstallSet {
         if skill.uses.contains(.web) { abilities.append("インターネットで調べる") }
         if skill.uses.contains(.commands) { abilities.append("このMacで処理を実行する（毎回、画面で確認が出る）") }
 
-        var steps = [
+        let note = skill.tools.isEmpty ? "" : skill.setup.map { "\n   - 準備について、これも伝えてください：\($0)" } ?? ""
+        let steps = [
             """
             ファイルを用意する
                \(source)
@@ -74,23 +70,13 @@ enum InstallSet {
                - 断ったときは外さず、「システム設定 → プライバシーとセキュリティ → このまま開く」で開く方法を案内してください。
             """,
             """
-            `claude` コマンドを用意する
-               アプリは、このMacの `claude` コマンドを使って動きます（Claudeのアプリに入っているものとは別です）。
-               - ~/.local/bin/claude、/opt/homebrew/bin/claude、/usr/local/bin/claude のどれかがあるか確かめてください。
-               - なければ、公式の方法で入れてください： `curl -fsSL https://claude.ai/install.sh | bash`
-               - 見つけた `claude` で `auth status --json` を実行し、`loggedIn` が true か確かめてください。メールアドレスなどは表示しないでください。
-               - true でなければ、`auth login` を裏で動かしてください。ブラウザが開くので、私に「画面の承認ボタンを押してください」と伝え、終わるまで待ってください。パスワードや確認コードを、この会話に書かせないでください。
+            開いて、使い方を伝える
+               「\(name)」を開いてください。初めて開いたときは、アプリが、足りないもの（Claudeの公式コマンドなど）を自分で入れます。あなたは入れないでください。
+               - 私に、「準備をはじめる」を押すことと、ブラウザが開いたら自分のClaudeのアカウントでログインして「承認」を押すことを伝えてください。\(note)
+               - 準備が終わると、入力の画面になります。使い方を2〜3行で教えてください。「\(skill.button)」ボタンを押すと動きます。次からは「アプリケーション」フォルダか Launchpad から開けることも伝えてください。
+               - 最後に、途中で作った一時フォルダを消してください。消すのは、今回あなたが作ったものだけです。
             """,
         ]
-        if let tools {
-            steps.append("アプリが使う道具を入れる\n" + tools.trimmingCharacters(in: .whitespacesAndNewlines)
-                .split(separator: "\n", omittingEmptySubsequences: false).map { $0.isEmpty ? "" : "   " + $0 }.joined(separator: "\n"))
-        }
-        steps.append("""
-            開いて、使い方を伝える
-               「\(name)」を開き、使い方を2〜3行で教えてください。「\(skill.button)」ボタンを押すと動きます。次からは「アプリケーション」フォルダか Launchpad から開けることも伝えてください。
-               最後に、途中で作った一時フォルダを消してください。消すのは、今回あなたが作ったものだけです。
-            """)
 
         return """
             （Claude のMacアプリの「Code」に、この文章を全部貼り付けて送ってください）

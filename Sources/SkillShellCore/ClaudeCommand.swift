@@ -9,14 +9,6 @@ public enum ClaudeCommand {
         case broken(String)
     }
 
-    public static let installCommand = "curl -fsSL https://claude.ai/install.sh | bash"
-
-    /// ターミナルに貼る1行。入っている場所が人によって違うため、見つけた場所をそのまま使う。
-    public static func loginCommand(_ claude: URL? = locate()) -> String {
-        let path = claude?.path ?? "claude"
-        return (path.contains(" ") ? "'\(path)'" : path) + " auth login"
-    }
-
     /// 画面から起動したアプリにはシェルのPATHが渡らないため、入る場所を直接見る。
     public static func locate(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL? {
         [home.appendingPathComponent(".local/bin/claude").path, "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
@@ -36,19 +28,19 @@ public enum ClaudeCommand {
         return result
     }
 
-    public static func check(_ claude: URL? = locate(), timeout: TimeInterval = 20) async -> Status {
+    public static func check(_ claude: URL? = locate(), environment: [String: String] = environment(), timeout: TimeInterval = 20) async -> Status {
         guard let claude else { return .missing }
         return await withCheckedContinuation { continuation in
-            DispatchQueue.global().async { continuation.resume(returning: run(claude, timeout: timeout)) }
+            DispatchQueue.global().async { continuation.resume(returning: run(claude, environment, timeout)) }
         }
     }
 
-    private static func run(_ claude: URL, timeout: TimeInterval) -> Status {
+    private static func run(_ claude: URL, _ environment: [String: String], _ timeout: TimeInterval) -> Status {
         let process = Process()
         let output = Pipe()
         process.executableURL = claude
         process.arguments = ["auth", "status", "--json"]
-        process.environment = environment()
+        process.environment = environment
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
