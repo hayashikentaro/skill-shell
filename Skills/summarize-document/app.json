@@ -4,6 +4,7 @@
   "symbol": "doc.text.magnifyingglass",
   "color": "green",
   "button": "まとめる",
+  "version": "1.1",
   "fields": [
     { "id": "files", "type": "files", "label": "資料", "required": true, "extensions": ["pdf", "docx", "doc", "rtf", "txt", "md", "csv", "png", "jpg", "jpeg"] },
     { "id": "focus", "type": "line", "label": "特に知りたいこと", "placeholder": "例：いつまでに何を出せばよいか" },

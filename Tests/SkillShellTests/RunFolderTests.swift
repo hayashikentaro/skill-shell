@@ -75,6 +75,43 @@ final class RunFolderTests: TemporaryFolderTestCase {
         XCTAssertEqual(run.outputs(), [])
     }
 
+    func testOldTextBecomesUTF8() throws {
+        let text = "おはようございます。大掃除は12月30日、㈱山田の髙橋さんが担当です。①軍手\r\n"
+        let plain = "おはようございます。大掃除は12月30日です。\n"
+        let kana = Data([0xB1, 0xB2, 0xB3, 0xB4]) // Shift_JIS の「ｱｲｳｴ」
+        let cases: [(String, Data, String)] = [
+            ("windows.txt", try XCTUnwrap(text.data(using: .shiftJIS)), text),
+            ("表.CSV", try XCTUnwrap(text.data(using: .shiftJIS)), text),
+            ("半角.txt", kana, "ｱｲｳｴ"),
+            ("euc.txt", try XCTUnwrap(plain.data(using: .japaneseEUC)), plain),
+            ("jis.txt", try XCTUnwrap(plain.data(using: .iso2022JP)), plain),
+            ("utf16.txt", try XCTUnwrap(text.data(using: .utf16)), text),
+            ("utf8.txt", Data(text.utf8), text),
+            ("英語.md", Data("hello".utf8), "hello"),
+            ("空.txt", Data(), ""),
+        ]
+        let sources = try cases.map { name, data, _ in
+            let url = folder.appendingPathComponent(name)
+            try data.write(to: url)
+            return url
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: sources[0].path)
+        let run = try RunFolder(skill: try skill(), storage: storage)
+        _ = try run.prompt(fields: [Field(id: "f", type: .files, label: "資料")], values: ["f": .files(sources)])
+        for (index, (name, data, expected)) in cases.enumerated() {
+            let copy = run.work.appendingPathComponent("入力/\(name)")
+            XCTAssertEqual(try String(contentsOf: copy, encoding: .utf8), expected, name)
+            XCTAssertEqual(try Data(contentsOf: sources[index]), data, "元のファイルは変えない：\(name)")
+        }
+        XCTAssertEqual(run.outputs(), [], "直しただけの複製は、成果に数えない")
+
+        let photo = folder.appendingPathComponent("写真.png"), broken = Data([0x89, 0x50, 0xFF, 0xFE, 0x82])
+        try broken.write(to: photo)
+        _ = try run.prompt(fields: [Field(id: "f", type: .files, label: "資料")], values: ["f": .files([photo])])
+        XCTAssertEqual(try Data(contentsOf: run.work.appendingPathComponent("入力/写真.png")), broken)
+        XCTAssertNil(OldText.utf8(Data([0x82, 0xA0, 0x82])), "途中で切れた文字は、無理に直さない")
+    }
+
     func testRejectExplainsUnreadableFiles() throws {
         let excel = try write("表.xlsx", ""), text = try write("a.txt", "")
         let open = Field(id: "f", type: .files, label: "x")

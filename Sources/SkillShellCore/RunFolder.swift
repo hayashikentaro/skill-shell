@@ -121,8 +121,13 @@ public final class RunFolder {
         } catch {
             throw SkillError("「\(source.lastPathComponent)」を読み込めませんでした。ファイルがまだ同じ場所にあるか確かめてください。")
         }
+        let type = source.pathExtension.lowercased()
+        if OldText.types.contains(type), let data = try? Data(contentsOf: target), let text = OldText.utf8(data) {
+            // 書き込めない印が付いたファイルの複製でも置き換えられるよう、別に書いてから入れ替える。
+            try text.write(to: target, options: .atomic)
+        }
         copies[target] = Stamp(target)
-        guard Self.wordTypes.contains(source.pathExtension.lowercased()) else { return [target] }
+        guard Self.wordTypes.contains(type) else { return [target] }
 
         // Word形式はAIがそのままでは読めないため、文章だけを取り出して渡す。
         let text = Self.unused(target.lastPathComponent + ".txt", in: input)
