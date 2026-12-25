@@ -82,7 +82,7 @@ scripts/make-set.sh --windows --out ~/Downloads <スキルのフォルダ>   # W
 
 最後に、渡す物そのものを確かめる（Windows用はこのMacで開けないので、zipの中が `<アプリ名>.exe` 1つであることだけを見て、相手のPCでは試していないと伝える）。
 
-1. zipを `ditto -x -k` で一時フォルダに開き、`codesign --verify --strict` が通ること、中の `Contents/Resources/Skill/` が今のスキルと同じことを見る。直したあとの作り忘れに気づける。
+1. zipを `ditto -x -k` で一時フォルダに開き、`codesign --verify --strict` が通ること、中の `Contents/Resources/Skill/` が今のスキルと同じこと（隠しファイルと `__pycache__` は入らない）を見る。直したあとの作り忘れに気づける。
 2. アプリを開いて、起動することを確かめる。画面を使っている人がいるなどで開けなければ、「起動は確かめていない」と伝える。
 
 リポジトリの決まりに従って、自分の変更だけをコミットする。作ったアプリとzipは入れない。
