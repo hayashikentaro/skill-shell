@@ -338,7 +338,7 @@ private struct FailedView: View {
                 text
                 ScrollView { text }
             }
-            .frame(maxHeight: 280)
+            .layoutPriority(1)
             Button("入力に戻る") { run.back() }.buttonStyle(.borderedProminent).controlSize(.large)
             Spacer()
         }
