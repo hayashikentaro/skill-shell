@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import SkillShell
 @testable import SkillShellCore
@@ -55,5 +56,28 @@ class TemporaryFolderTestCase: XCTestCase {
             guard Date() < limit else { return XCTFail("時間切れ：\(run.phase)", file: file, line: line) }
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
+    }
+
+    /// 画面を画像に書き出す。
+    @MainActor
+    func shoot<V: View>(_ view: V, to file: URL, height: CGFloat = 640, dark: Bool = false) async throws {
+        _ = NSApplication.shared
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: height), styleMask: [.titled], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let host = NSHostingView(rootView: view.frame(width: 760, height: height).background(Color(nsColor: .windowBackgroundColor)))
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(nanoseconds: 400_000_000)
+        let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: image)
+        try XCTUnwrap(image.representation(using: .png, properties: [:])).write(to: file)
+    }
+
+    /// 本物の `claude` を呼ぶときは、実際と同じく、ホームの下で動かす。
+    func useHomeFolder() throws {
+        folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("SkillShellTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 }

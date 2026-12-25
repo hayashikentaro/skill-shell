@@ -7,6 +7,16 @@ AIのスキル（`SKILL.md`）を、**1つの機能だけを持つMacアプリ**
 
 身内で使うためのもの。使う人それぞれが、自分のClaude契約を持っていることが前提。
 
+## Claudeに頼んで作る
+
+「このスキルをアプリにして」と頼むと、[skill-to-app](.agents/skills/skill-to-app/SKILL.md) スキルが、画面の設計、試し、道具の導入スクリプト、人に渡す1組までを通して進める。どのフォルダからでも使えるようにするには、次のように登録する。Codexなら `~/.codex/skills/` にする。
+
+```sh
+ln -s "$PWD/.agents/skills/skill-to-app" ~/.claude/skills/skill-to-app
+```
+
+自分で進めるときは、下のスクリプトを使う。
+
 ## アプリを作る
 
 ```sh
@@ -18,6 +28,12 @@ scripts/build.sh --host Skills/polite-mail               # 今のMac用だけ（
 - 画面は、スキルのフォルダに置く `app.json` で決める（[書き方](docs/skill-format.md)）。なければ、文章とファイルの入力欄だけの画面になる。
 - 同じフォルダ名のスキルから作り直すと、同じアプリの新しい版になる。直したら `app.json` の `version` を上げる。
 - 必要なもの：Xcode（作るMacだけ。使う人のMacには要らない）。
+
+画面を開かずに、アプリと同じ流れを最後まで試せる。できたファイルと、画面の画像が残る。
+
+```sh
+scripts/try.sh --then "もう少し短く" Skills/summarize-text 'text=要約したい文章…'
+```
 
 ## 人に渡す1組を作る
 
@@ -71,6 +87,7 @@ SKILLSHELL_SHOTS=/tmp/shots swift test --filter ScreenTests       # 各画面を
 - `Sources/SkillShell/`：画面。すべてのアプリに共通
 - `Sources/MakeApp/`：ひな形とスキルから、1つのアプリと、人に渡す1組を作る道具
 - `Skills/`：見本のスキル
+- `.agents/skills/`：このリポジトリを使って作業する、ClaudeやCodex向けのスキル
 
 ## 知っておくこと
 

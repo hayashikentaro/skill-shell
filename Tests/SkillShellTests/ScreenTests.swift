@@ -14,17 +14,7 @@ final class ScreenTests: TemporaryFolderTestCase {
     }
 
     private func shoot<V: View>(_ name: String, _ view: V, dark: Bool = false) async throws {
-        _ = NSApplication.shared
-        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        let host = NSHostingView(rootView: view.frame(width: 760, height: 640).background(Color(nsColor: .windowBackgroundColor)))
-        window.contentView = host
-        host.layoutSubtreeIfNeeded()
-        try await Task.sleep(nanoseconds: 400_000_000)
-        let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: image)
-        try XCTUnwrap(image.representation(using: .png, properties: [:])).write(to: target.appendingPathComponent(name + ".png"))
+        try await shoot(view, to: target.appendingPathComponent(name + ".png"), dark: dark)
     }
 
     private var bundled: URL {

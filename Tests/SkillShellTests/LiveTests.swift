@@ -7,10 +7,7 @@ import XCTest
 final class LiveTests: TemporaryFolderTestCase {
     override func setUpWithError() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["SKILLSHELL_LIVE"] == "1")
-        // 実際と同じく、ホームの下で動かす。
-        folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("SkillShellTests-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try useHomeFolder()
     }
 
     private func bundled(_ id: String) throws -> Skill {
