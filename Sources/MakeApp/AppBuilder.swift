@@ -74,12 +74,18 @@ enum AppBuilder {
     }
 
     static func icon(symbol: String, color: String, to url: URL) throws {
-        let sizes = [16, 32, 128, 256, 512, 1024]
-        guard let file = CGImageDestinationCreateWithURL(url as CFURL, "com.apple.icns" as CFString, sizes.count, nil) else {
+        try icon("com.apple.icns", sizes: [16, 32, 128, 256, 512, 1024], glyph: { box in
+            NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(
+                .init(pointSize: box * 0.45, weight: .semibold).applying(.init(paletteColors: [.white])))
+        }, color: color, to: url)
+    }
+
+    static func icon(_ type: String, sizes: [Int], glyph: (CGFloat) -> NSImage?, color: String, to url: URL) throws {
+        guard let file = CGImageDestinationCreateWithURL(url as CFURL, type as CFString, sizes.count, nil) else {
             throw SkillError("アイコンを作れませんでした。")
         }
         for size in sizes {
-            guard let image = draw(symbol: symbol, color: Palette.color(color), size: size) else {
+            guard let image = draw(glyph: glyph, color: Palette.color(color), size: size) else {
                 throw SkillError("アイコンを作れませんでした。")
             }
             CGImageDestinationAddImage(file, image, nil)
@@ -87,7 +93,7 @@ enum AppBuilder {
         guard CGImageDestinationFinalize(file) else { throw SkillError("アイコンを作れませんでした。") }
     }
 
-    private static func draw(symbol: String, color: NSColor, size: Int) -> CGImage? {
+    private static func draw(glyph: (CGFloat) -> NSImage?, color: NSColor, size: Int) -> CGImage? {
         guard let bitmap = NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8, samplesPerPixel: 4,
             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
@@ -103,10 +109,7 @@ enum AppBuilder {
         let top = color.blended(withFraction: 0.25, of: .white) ?? color
         NSGradient(starting: color, ending: top)?.draw(in: shape, angle: 90)
 
-        let config = NSImage.SymbolConfiguration(pointSize: box.width * 0.45, weight: .semibold)
-            .applying(.init(paletteColors: [.white]))
-        let glyph = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config)
-        if let glyph {
+        if let glyph = glyph(box.width) {
             let scale = min(1, box.width * 0.62 / max(glyph.size.width, glyph.size.height))
             let area = NSSize(width: glyph.size.width * scale, height: glyph.size.height * scale)
             glyph.draw(in: NSRect(x: box.midX - area.width / 2, y: box.midY - area.height / 2,

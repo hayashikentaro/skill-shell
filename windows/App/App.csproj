@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- スキルごとの名前・版・アイコン・フォルダ。MakeApp が作る。なければ、開発用の見本になる。 -->
+  <Import Project="$(SkillProps)" Condition="'$(SkillProps)' != ''" />
+  <PropertyGroup Condition="'$(SkillFolder)' == ''">
+    <SkillFolder>$(MSBuildThisFileDirectory)../../Skills/polite-mail</SkillFolder>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>SkillShell</AssemblyName>
+    <RootNamespace>SkillShell</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- 作った人のフォルダの場所を、できたアプリに残さない。 -->
+    <PathMap>$(MSBuildThisFileDirectory)=/app/</PathMap>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <PublishTrimmed>true</PublishTrimmed>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <TrimmerRemoveSymbols>true</TrimmerRemoveSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="$(SkillFolder)/**/*" Exclude="$(SkillFolder)/**/.DS_Store"
+                      LogicalName="skill/$([System.IO.Path]::GetFileName('$(SkillFolder)'))/$([System.String]::Copy('%(RecursiveDir)').Replace('\','/'))%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(SkillPicture)" Condition="'$(SkillPicture)' != ''" LogicalName="icon.png" />
+    <InternalsVisibleTo Include="SkillShell.Tests" />
+  </ItemGroup>
+
+  <!-- 人に渡すzip。Windowsで日本語の名前が崩れない形で作る。 -->
+  <Target Name="PackZip" AfterTargets="Publish" Condition="'$(SkillExe)' != ''">
+    <Copy SourceFiles="$(PublishDir)SkillShell.exe" DestinationFiles="$(SkillExe)" />
+    <ZipDirectory SourceDirectory="$([System.IO.Path]::GetDirectoryName('$(SkillExe)'))" DestinationFile="$(SkillZip)" Overwrite="true" />
+  </Target>
+
+</Project>

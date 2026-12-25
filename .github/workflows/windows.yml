@@ -1,0 +1,66 @@
+name: Windows
+
+# 手元にWindowsがなくても、本物のWindowsで確かめる。Claudeのログインは使わない（認証情報も置かない）。
+on:
+  workflow_dispatch:
+  push:
+    paths: ["windows/**", "Skills/**", "Sources/MakeApp/**", "scripts/**", ".github/workflows/windows.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  make:
+    name: Macで1組を作る
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: 10.0.x }
+      - run: scripts/make-set.sh --windows --out out Skills/polite-mail
+      - uses: actions/upload-artifact@v7
+        with: { name: set, path: out, retention-days: 3 }
+
+  test:
+    name: 自動テスト
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env: { SKILLSHELL_SHOTS: "${{ github.workspace }}\\shots" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: 10.0.x }
+      - run: dotnet run --project windows/Tests -- -xml shots\results.xml
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: shots-test, path: shots, retention-days: 3 }
+
+  official:
+    name: 公式のclaudeを入れて呼び出す
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env: { SKILLSHELL_INSTALL: "1" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: 10.0.x }
+      - run: dotnet run --project windows/Tests -- -method "*OfficialInstaller*"
+
+  open:
+    name: 受け取った人と同じように開く
+    needs: make
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: 10.0.x }
+      - run: dotnet build windows/FakeClaude -o fake
+      - uses: actions/download-artifact@v8
+        with: { name: set, path: set }
+      - shell: powershell
+        run: windows/Tests/open.ps1 -Set set -Shots shots -Fake fake
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: shots-open, path: shots, retention-days: 3 }

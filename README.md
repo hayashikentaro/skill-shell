@@ -1,6 +1,6 @@
 # Skill Shell
 
-AIのスキル（`SKILL.md`）を、**1つの機能だけを持つMacアプリ**にするための共通のひな形。
+AIのスキル（`SKILL.md`）を、**1つの機能だけを持つアプリ**（Mac・Windows）にするための共通のひな形。
 スキルのフォルダを渡すと、専用の名前とアイコンのアプリができる。
 
 使う人に見えるのは、入力欄・ボタン・結果だけ。スキルやAIという言葉も、選ぶ手間も出さない。裏では、本人がログイン済みの公式 `claude` コマンドを動かす。
@@ -27,7 +27,7 @@ scripts/build.sh --host Skills/polite-mail               # 今のMac用だけ（
 
 - 画面は、スキルのフォルダに置く `app.json` で決める（[書き方](docs/skill-format.md)）。なければ、文章とファイルの入力欄だけの画面になる。
 - 同じフォルダ名のスキルから作り直すと、同じアプリの新しい版になる。直したら `app.json` の `version` を上げる。
-- 必要なもの：Xcode（作るMacだけ。使う人のMacには要らない）。
+- 必要なもの：Xcode（作るMacだけ。使う人のMacには要らない）。Windows版も、このMacで作る（下の「人に渡す1組を作る」）。
 
 画面を開かずに、アプリと同じ流れを最後まで試せる。できたファイルと、画面の画像が残る。
 
@@ -38,28 +38,36 @@ scripts/try.sh --then "もう少し短く" Skills/summarize-text 'text=要約し
 ## 人に渡す1組を作る
 
 ```sh
-scripts/make-set.sh ~/my-skill        # dist/<アプリ名> セット/
+scripts/make-set.sh ~/my-skill             # Mac用      dist/<アプリ名> セット/
+scripts/make-set.sh --windows ~/my-skill   # Windows用  dist/<アプリ名> セット（Windows）/
 ```
 
-アプリのzipと、`Claudeに貼る文章.txt` ができる。相手には両方を送り、ClaudeのMacアプリの「Code」に文章を貼ってもらう。あとはClaudeが、本物かの確認、導入、起動まで進める。
+アプリのzipと、`Claudeに貼る文章.txt` ができる。相手には両方を送り、Claudeのアプリの「Code」に文章を貼ってもらう。あとはClaudeが、本物かの確認、導入、起動まで進める。
 
 - `app.json` がないスキルには、Claudeが画面の案を作り、スキルのフォルダに保存する（使用量を消費する）。人に渡す前に、開いて確かめる。アプリに向かないスキルは、理由と直し方を出して止まる。
 - 貼る文章には、zipの指紋（SHA-256）が入る。作り直したら、zipと文章を必ず両方とも渡し直す。
 - 「ダウンロードした印」は、相手が了解したときだけ外すよう書いてある。
 - zipをネットに置くときは、`--url https://…` を付けると、Claudeがそこから取得する文章になる。
-- `before` / `after` で道具を使うスキルには、道具を入れる `install.sh` が要る（[書き方](docs/skill-format.md)）。
+- `before` / `after` で道具を使うスキルには、道具を入れる `install.sh`（Windows用は `install.ps1`）が要る（[書き方](docs/skill-format.md)）。
+- Windows版を作るには、.NET SDK 10 も要る（`brew install dotnet`）。使う人のPCには要らない。できるのは、Windows 10（1809）以降の64ビット版で動く、ファイル1つのアプリ。
+- Windows版のアイコンは、アプリ名の最初の1文字になる。`symbol` の絵は、Apple以外では使えないため。
 
 ## 自分で入れてもらう
 
-Claudeに頼まないときは、アプリを「アプリケーション」に入れて開く（macOS 13以降）。Appleの公証を受けていないため、ブラウザやAirDropで渡すと、アプリごとに初回だけ警告が出る。「システム設定 → プライバシーとセキュリティ → このまま開く」で開く。
+Claudeに頼まないときは、次のようにする。
+
+**Mac**：アプリを「アプリケーション」に入れて開く（macOS 13以降）。Appleの公証を受けていないため、ブラウザやAirDropで渡すと、アプリごとに初回だけ警告が出る。「システム設定 → プライバシーとセキュリティ → このまま開く」で開く。
+
+**Windows**：zipの中のアプリをダブルクリックする。Microsoftに登録された署名がないため、「WindowsによってPCが保護されました」と出る。「詳細情報」→「実行」で開く。Windows 11の「スマート アプリ コントロール」が有効なPCでは、開けないことがある。
 
 ## 初回の準備
 
 足りないものは、アプリが初めて開いたときに自分で入れる。使う人がするのは、「準備をはじめる」を押すことと、開いたブラウザで「承認」を押すことだけ。手順やコマンドは見せない。
 
-1. `claude`：公式の導入スクリプト（`https://claude.ai/install.sh`）を動かす。管理者の権限は要らない。アプリには同梱しない（再配布にあたるため）。
-2. スキルが使う道具：スキルの `install.sh` を動かす。
-3. ログイン：公式の `claude auth login` を動かし、終わるのを待つ。表示や確認コードは読まない。
+1. 置き場所（Windowsだけ）：アプリが自分を `%LOCALAPPDATA%\Programs` に写し、デスクトップとスタートメニューに出す。新しい版を開くと入れ替わる。
+2. `claude`：公式の導入スクリプト（`https://claude.ai/install.sh`、Windowsは `install.ps1`）を動かす。管理者の権限は要らない。アプリには同梱しない（再配布にあたるため）。
+3. スキルが使う道具：スキルの `install.sh`（Windowsは `install.ps1`）を動かす。
+4. ログイン：公式の `claude auth login` を動かし、終わるのを待つ。表示や確認コードは読まない。
 
 もう入っているものは飛ばす。`version` を上げたアプリを開くと、道具だけを自動で入れ直す。つながらないときは、今ある道具のまま使える。
 
@@ -80,7 +88,10 @@ Claudeに頼まないときは、アプリを「アプリケーション」に�
 
 表示した文章と、ファイルの控えは、次の場所にも残る。
 
-`~/Library/Application Support/<アプリのID>/Runs/`。アプリごとに分かれる。メニューの「ファイル → これまでの結果を開く」で見られる。自動では消えない。渡したファイルの複製は、終わったときに消す。
+- Mac：`~/Library/Application Support/<アプリのID>/Runs/`。メニューの「ファイル → これまでの結果を開く」で見られる
+- Windows：`%LOCALAPPDATA%\SkillShell\<アプリのID>\Runs\`
+
+アプリごとに分かれる。自動では消えない。渡したファイルの複製は、終わったときに消す。
 
 ## 開発
 
@@ -88,10 +99,14 @@ Claudeに頼まないときは、アプリを「アプリケーション」に�
 swift build --build-tests && swift test --skip-build --parallel   # 自動テスト。Claudeは呼ばない
 SKILLSHELL_LIVE=1 swift test --parallel --filter LiveTests        # 本物のClaudeで確かめる。使用量を消費する
 SKILLSHELL_SHOTS=/tmp/shots swift test --filter ScreenTests       # 各画面を画像に書き出す
+dotnet run --project windows/Tests                                # Windows版の自動テスト。Macでも動く
 ```
+
+Windows版は、画面も処理もMacで動かせる。環境変数 `SKILLSHELL_LIVE=1` と `SKILLSHELL_SHOTS` も同じように使える。Windowsだけの動き（置き場所、PowerShell、公式の導入、渡す1組を開くところ）は、pushすると [GitHub Actions](.github/workflows/windows.yml) が本物のWindowsで確かめる。Claudeのログインが要るところは、そこでは確かめられない。
 
 - `Sources/SkillShellCore/`：スキルの読み込み、作業フォルダ、許可の判断、`claude` とのやり取り
 - `Sources/SkillShell/`：画面。すべてのアプリに共通
+- `windows/`：Windows版の、処理と画面（C#、[Avalonia](https://avaloniaui.net)）。スキルの形式、画面の並び、言葉はMac版と同じ
 - `Sources/MakeApp/`：ひな形とスキルから、1つのアプリと、人に渡す1組を作る道具
 - `Skills/`：見本のスキル
 - `.agents/skills/`：このリポジトリを使って作業する、ClaudeやCodex向けのスキル

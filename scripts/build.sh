@@ -4,12 +4,13 @@
 # 既定は Apple Silicon と Intel の両対応。--host は今のMac用だけ（速い。手元で試すとき用）。
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
-host=0 out="$repo/dist" skills=() options=()
+host=0 windows=0 out="$repo/dist" skills=() options=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --host) host=1 ;;
     --out) shift; out="$1" ;;
     --set) options+=(--set) ;;
+    --windows) windows=1; options+=(--windows) ;;
     --url) shift; options+=(--url "$1") ;;
     -*) echo "使えない指定です: $1" >&2; exit 2 ;;
     *) skills+=("$(cd "$1" && pwd)") ;;
@@ -25,6 +26,12 @@ log() { "$@" > "$staging/$name.log" 2>&1 || { cat "$staging/$name.log" >&2; retu
 
 # 組み立ての道具と、種類ごとのひな形を、別々の場所で同時に作る。変更がなければすぐ終わる。
 pids=()
+if [ "$windows" = 1 ]; then
+  dotnet --list-sdks 2>/dev/null | grep -q '^1[0-9]\.' || { echo "Windows版を作るには、.NET SDK 10 が必要です（brew install dotnet）。" >&2; exit 1; }
+  name=tool log swift build --product MakeApp
+  "$(swift build --show-bin-path)/MakeApp" "${options[@]}" "$repo/windows/App" "$out" "${skills[@]}"
+  exit
+fi
 name=tool log swift build --product MakeApp & pids+=($!)
 if [ "$host" = 1 ]; then archs=("$([ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] && echo arm64 || echo x86_64)"); else archs=(arm64 x86_64); fi
 for arch in "${archs[@]}"; do

@@ -1,0 +1,180 @@
+using System.Diagnostics;
+
+namespace SkillShell;
+
+/// 準備で用意するもの。
+public enum Need
+{
+    /// アプリ自身を決まった場所に置き、スタートメニューとデスクトップに出す。
+    App,
+    /// 公式の `claude` を入れる。
+    Claude,
+    /// スキルが使う道具を、スキルに付いている install.ps1 で入れる。
+    Tools,
+    /// 本人のアカウントでログインする。画面は公式のものだけを使い、結果は受け取らない。
+    Login,
+}
+
+/// 初回の準備。足りないものだけを、公式の方法で順にそろえる。使う人には、手順もコマンドも見せない。
+public sealed class Setup(Skill skill, Storage storage, string home, Action<Action> post, string? installer = null, AppPlace? place = null)
+{
+    /// 公式の導入スクリプトを、最後まで受け取ってから動かす。途中で切れたものを動かさないため。
+    const string Official = """
+        $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
+        $file = Join-Path $env:TEMP ('claude-install-' + [Guid]::NewGuid() + '.ps1')
+        try { Invoke-WebRequest -UseBasicParsing https://claude.ai/install.ps1 -OutFile $file; & $file; exit $LASTEXITCODE } finally { Remove-Item -Force $file }
+        """;
+
+    readonly IReadOnlyList<string> folders = StepRunner.Folders(home);
+    readonly Dictionary<string, string> environment = ClaudeCommand.CleanEnvironment(home);
+    StepRunner? runner;
+    Process? login;
+    bool stopped;
+
+    /// 決まった場所に入れて、そちらを開き直した。こちらは閉じてよい。
+    public bool Moved { get; private set; }
+
+    static string ScriptName => OperatingSystem.IsWindows() ? "install.ps1" : "install.sh";
+    string? Script => Path.Combine(skill.Folder, ScriptName) is var path && skill.Tools.Count > 0 && File.Exists(path) ? path : null;
+    bool ToolsAreMissing => Script != null && skill.Tools.Any(name => StepRunner.Find(folders, name) == null);
+
+    /// 道具を入れたときのアプリの版を書いておく場所。
+    string Mark => Path.Combine(storage.Root, "道具の版.txt");
+
+    /// 道具はあるが、アプリのほうが新しい。
+    public bool ToolsAreOld => Script != null && !ToolsAreMissing && (!File.Exists(Mark) || File.ReadAllText(Mark) != skill.Version);
+
+    /// 足りないもの。順番どおりに用意する。
+    public async Task<(List<Need> Needs, string? Problem)> Needs()
+    {
+        List<Need> needs = place?.IsMissing == true ? [Need.App] : [];
+        var status = await ClaudeCommand.Check(home, environment);
+        if (status == ClaudeStatus.Missing) needs.Add(Need.Claude);
+        if (ToolsAreMissing) needs.Add(Need.Tools);
+        if (status is ClaudeStatus.Missing or ClaudeStatus.SignedOut) needs.Add(Need.Login);
+        return (needs, status == ClaudeStatus.Broken ? "Claudeの状態を確かめられませんでした。もう一度試しても直らないときは、PCを再起動してください。" : null);
+    }
+
+    /// `null` は成功。失敗したときは、画面に出す理由。
+    public async Task<string?> Run(IReadOnlyList<Need> needs, Action<Need, string> onProgress)
+    {
+        foreach (var need in needs)
+        {
+            if (stopped) return "";
+            onProgress(need, "");
+            var failure = need switch
+            {
+                Need.App => await Task.Run(place!.Install),
+                Need.Claude => await InstallClaude(),
+                Need.Tools => await InstallTools(detail => onProgress(need, detail)),
+                _ => await SignIn(),
+            };
+            if (failure != null) return failure;
+            // 続きは、入れたほうで行う。受け取った場所のまま使うと、あとで片づけたときに開けなくなる。
+            if (need == Need.App && (Moved = place!.Open(prepare: needs.Count > 1))) return null;
+        }
+        return null;
+    }
+
+    async Task<string?> InstallClaude()
+    {
+        await Shell(installer ?? Official);
+        return ClaudeCommand.Locate(home) != null ? null : "必要なものを取得できませんでした。インターネットの接続を確かめて、もう一度試してください。";
+    }
+
+    async Task<string?> InstallTools(Action<string> onLine)
+    {
+        runner = new StepRunner([], environment, post) { OnLine = line => { if (!stopped) onLine(line); } };
+        var failure = OperatingSystem.IsWindows() ? await runner.Start(Script!, [], home) : await runner.Start("/bin/bash", [Script!], home);
+        // 理由は、最後の行に書かれている。
+        if (failure != null) return failure.Split('\n')[^1];
+        Directory.CreateDirectory(storage.Root);
+        await File.WriteAllTextAsync(Mark, skill.Version);
+        return null;
+    }
+
+    async Task Shell(string command)
+    {
+        runner = new StepRunner([], environment, post);
+        if (OperatingSystem.IsWindows()) await runner.Start("powershell.exe", StepRunner.PowerShell(command), home);
+        else await runner.Start("/bin/bash", ["-c", command], home);
+    }
+
+    /// 公式のログインを動かし、終わるのを待つ。表示や確認コードは読まない。
+    async Task<string?> SignIn()
+    {
+        const string failed = "ログインを確かめられませんでした。もう一度試して、開いたページで「承認」を押してください。";
+        if (ClaudeCommand.Locate(home) is not { } claude) return failed;
+        login = ClaudeCommand.Prepare(claude, ["auth", "login"], home, environment);
+        try { login.Start(); } catch (System.ComponentModel.Win32Exception) { return failed; }
+        // 出力は、たまって止まらないように捨てる。入力は、閉じると待たずに終わることがあるので開けておく。
+        await Task.WhenAll(login.StandardOutput.BaseStream.CopyToAsync(Stream.Null), login.StandardError.BaseStream.CopyToAsync(Stream.Null));
+        await login.WaitForExitAsync();
+        return stopped || await ClaudeCommand.Check(home, environment) == ClaudeStatus.Ready ? null : failed;
+    }
+
+    /// 止める。以後、通知は届かない。
+    public void Cancel()
+    {
+        stopped = true;
+        runner?.Cancel();
+        ClaudeCommand.Kill(login);
+    }
+}
+
+/// アプリの置き場所。受け取った exe をどこで開いても、決まった場所に写して、次からはそこから開く。
+public sealed class AppPlace(string source, string title, string folder, string menu, string desktop)
+{
+    /// 入れたほうを開き直すときに付ける。準備の続きから始める。
+    public const string Continue = "--prepare";
+
+    public string Target => Path.Combine(folder, title + ".exe");
+
+    /// 開発中や、ほかのOSでは null。
+    public static AppPlace? Current(Skill skill)
+    {
+        if (!OperatingSystem.IsWindows() || Environment.ProcessPath is not { } path || Path.GetFileName(path) is "dotnet.exe" or "testhost.exe") return null;
+        static string At(Environment.SpecialFolder folder) => Environment.GetFolderPath(folder);
+        return new AppPlace(path, skill.FileTitle, Path.Combine(At(Environment.SpecialFolder.LocalApplicationData), "Programs", "SkillShell", skill.AppId),
+            At(Environment.SpecialFolder.Programs), At(Environment.SpecialFolder.DesktopDirectory));
+    }
+
+    public bool IsMissing
+    {
+        get
+        {
+            if (string.Equals(Path.GetFullPath(source), Path.GetFullPath(Target), StringComparison.OrdinalIgnoreCase)) return false;
+            // 前に受け取った古いほうを開いても、新しいほうを残す。
+            return !File.Exists(Target) || (VersionOf(source) >= VersionOf(Target) && !File.ReadAllBytes(Target).AsSpan().SequenceEqual(File.ReadAllBytes(source)));
+        }
+    }
+
+    static Version VersionOf(string file)
+    {
+        var info = FileVersionInfo.GetVersionInfo(file);
+        return new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart, info.FilePrivatePart);
+    }
+
+    public string? Install()
+    {
+        try
+        {
+            Directory.CreateDirectory(folder);
+            // 中身だけを写す。「ダウンロードした印」は、この1つを開いてよいと本人が答えたあとなので、写さない。
+            File.WriteAllBytes(Target, File.ReadAllBytes(source));
+            // 会社のPCでは、どちらかに置けないことがある。1つあれば、次から開ける。
+            var made = new[] { menu, desktop }.Count(place => Shortcut.Create(Path.Combine(place, title + ".lnk"), Target));
+            return made > 0 ? null : $"「{title}」を、デスクトップにもスタートメニューにも置けませんでした。PCを管理している人に相談してください。";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return $"「{title}」を入れられませんでした。前の「{title}」が開いていたら、閉じてから、もう一度試してください。";
+        }
+    }
+
+    public bool Open(bool prepare)
+    {
+        try { return Process.Start(new ProcessStartInfo(Target, prepare ? [Continue] : []) { WorkingDirectory = folder }) != null; }
+        catch (System.ComponentModel.Win32Exception) { return false; }
+    }
+}
