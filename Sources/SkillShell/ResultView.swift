@@ -9,6 +9,9 @@ struct ResultView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if let notice = run.notice {
+                        Label(notice, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).textSelection(.enabled)
+                    }
                     if !run.files.isEmpty {
                         HStack(alignment: .firstTextBaseline) {
                             Text("できたファイル").font(.headline)
@@ -34,16 +37,24 @@ struct ResultView: View {
             }
             Divider()
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Text("直す").font(.headline)
-                    ForEach(run.skill.followUps, id: \.self) { text in Button(text) { run.followUp(text) } }
+                if run.canFollowUp {
+                    HStack(spacing: 8) {
+                        Text("直す").font(.headline)
+                        ForEach(run.skill.followUps, id: \.self) { text in Button(text) { run.followUp(text) } }
+                    }
                 }
                 HStack {
-                    TextField("ほかに直したいところを書く", text: $request)
-                        .textFieldStyle(.roundedBorder).controlSize(.large)
-                        .onSubmit { run.followUp(request) }
-                    Button("直す") { run.followUp(request) }.controlSize(.large)
-                        .disabled(request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if run.canFollowUp {
+                        TextField("ほかに直したいところを書く", text: $request)
+                            .textFieldStyle(.roundedBorder).controlSize(.large)
+                            .onSubmit { run.followUp(request) }
+                        Button("直す") { run.followUp(request) }.controlSize(.large)
+                            .disabled(request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    } else {
+                        Text("続けて直すことは、もうできません。").foregroundStyle(.secondary)
+                        Spacer()
+                        Button("入力に戻る") { run.back() }.controlSize(.large)
+                    }
                     Button("新しく始める") { run.reset() }.controlSize(.large)
                 }
             }

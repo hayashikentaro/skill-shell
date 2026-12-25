@@ -36,7 +36,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated {
-            guard AppModel.shared.confirmDiscard() else { return .terminateCancel }
+            guard AppModel.shared.confirmDiscard() else {
+                // 赤いボタンで閉じようとしたときは、もう窓が消えているので、出し直す。
+                DispatchQueue.main.async { NSApp.windows.first { $0.styleMask.contains(.closable) }?.makeKeyAndOrderFront(nil) }
+                return .terminateCancel
+            }
             AppModel.shared.end()
             return .terminateNow
         }

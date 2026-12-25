@@ -79,15 +79,21 @@ final class ScreenTests: TemporaryFolderTestCase {
             printf 'x' > まとめ.txt
             say '{"type":"result","is_error":false,"result":"## ひとことで言うと\\n大掃除は**12月30日**の午前9時からです。\\n\\n## 大事なこと\\n- 軍手を持っていく\\n- 参加できない人は、12月27日までに班長へ連絡する"}'
             next
+            exit 3
             """)
         run.values["files"] = .files([try write("お知らせ.txt", "x")])
         run.start()
         await wait(run) { $0 == .done }
         try await shoot("7-result", SkillView(run: run))
+        run.followUp("もう少し短く")
+        await wait(run) { $0 == .done && !run.canFollowUp }
+        try await shoot("7-result-stopped", SkillView(run: run))
         run.phase = .permission(id: "x", title: "「example.com」のページを読んでもよいですか？", detail: "https://example.com/", remember: "example.com")
         try await shoot("8-permission", SkillView(run: run))
         run.phase = .failed("いまは、Claudeを使える量の上限に達しています。\n12/25 13:00ごろに、また使えるようになります。")
         try await shoot("9-failed", SkillView(run: run))
+        run.phase = .failed("うまくいきませんでした。もう一度試してください。\n\n" + String(repeating: "長い理由です\n", count: 60))
+        try await shoot("9-failed-long", SkillView(run: run))
         run.end()
     }
 }

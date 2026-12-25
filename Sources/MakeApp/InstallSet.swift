@@ -18,7 +18,7 @@ enum InstallSet {
         if FileManager.default.fileExists(atPath: zip.path) { try FileManager.default.removeItem(at: zip) }
         // unzip ではなく ditto で作り、ditto で開く。日本語の名前と署名が崩れないため。
         let process = try Process.run(URL(fileURLWithPath: "/usr/bin/ditto"),
-                                      arguments: ["-c", "-k", "--keepParent", app.path, zip.path])
+                                      arguments: ["-c", "-k", "--norsrc", "--noextattr", "--noacl", "--keepParent", app.path, zip.path])
         process.waitUntilExit()
         guard process.terminationStatus == 0 else { throw SkillError("zipを作れませんでした。") }
 

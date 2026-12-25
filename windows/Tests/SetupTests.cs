@@ -23,7 +23,7 @@ public class SetupTests : TemporaryFolder
         Write("skills/s/install.sh", $"""
             #!/bin/bash
             echo "1/1 部品を入れています…"
-            [ -e "$HOME/offline" ] && echo "1/1 案内…" && echo "入れられませんでした：つながりません。" >&2 && exit 1
+            [ -e "$HOME/offline" ] && echo "1/1 案内…" && echo "入れられませんでした：つながりません。" && exit 1
             echo tools >> "$HOME/order"
             cp '{At("道具")}'/* "$HOME/.local/bin/"
             """);
@@ -34,7 +34,7 @@ public class SetupTests : TemporaryFolder
             Copy-Item '{{At("道具")}}\*' "$env:USERPROFILE\.local\bin"
             """)]);
         var skill = MakeSkill("s", app);
-        return new AppModel(new RunModel(skill, Storage, Home, Post), Storage, () => new Setup(skill, Storage, Home, Post, installer ?? Installer));
+        return new AppModel(new RunModel(skill, Storage, Home, Post), () => new Setup(skill, Storage, Home, Post, installer ?? Installer));
     }
 
     string[] Order => File.Exists(Path.Combine(Home, "order")) ? File.ReadAllLines(Path.Combine(Home, "order")) : [];
@@ -116,11 +116,60 @@ public class SetupTests : TemporaryFolder
         PlaceFake("claude", "");
         File.WriteAllText(Switch("signed"), "");
         var model = Make("{}");
-        await model.Check(signedOut: true);
+        await model.Check(Need.Login);
         Assert.Equal([Need.Login], Assert.IsType<Gate.Needed>(model.Gate).Needs);
+        await model.Check();
+        Assert.Equal([Need.Login], Assert.IsType<Gate.Needed>(model.Gate).Needs); // やめても、忘れない。
         await model.Prepare();
         Assert.IsType<Gate.Ready>(model.Gate);
         Assert.Equal(["login"], Order);
+        await model.Check();
+        Assert.IsType<Gate.Ready>(model.Gate);
+    }
+
+    [AvaloniaFact]
+    public async Task OpeningTheBrowserAgainStartsANewLogin()
+    {
+        PlaceFake("claude", "");
+        File.WriteAllText(Switch("wait"), "");
+        var model = Make("{}");
+        _ = model.Prepare();
+        await Until(() => Order.Length == 1, () => model.Gate);
+        var second = model.Prepare();
+        await Until(() => Order.Length == 2, () => model.Gate);
+        await Task.Delay(100);
+        Assert.Equal(Need.Login, Assert.IsType<Gate.Preparing>(model.Gate).Need);
+        model.StopPreparing();
+        await second;
+        await Wait(model, gate => gate is Gate.Needed);
+    }
+
+    [AvaloniaFact]
+    public async Task BrokenClaudeIsReplaced()
+    {
+        // 途中で切れたファイル。
+        var claude = Write("山田 太郎/.local/bin/claude" + Exe, "MZ");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(claude, (UnixFileMode)0b111_101_101);
+        var model = Make("{}");
+        await model.Check();
+        Assert.IsType<Gate.Failed>(model.Gate);
+        await model.Prepare();
+        Assert.Equal([Need.Login], Assert.IsType<Gate.Needed>(model.Gate).Needs);
+        Assert.Equal(["claude"], Order);
+    }
+
+    [AvaloniaFact]
+    public async Task UnexpectedTroubleCanBeRetried()
+    {
+        var count = 0;
+        var skill = MakeSkill("s", "{}");
+        PlaceFake("claude", "");
+        File.WriteAllText(Switch("signed"), "");
+        var model = new AppModel(new RunModel(skill, Storage, Home, Post), () => ++count == 1 ? throw new IOException("使用中") : new Setup(skill, Storage, Home, Post));
+        await model.Check();
+        Assert.Contains("使用中", Assert.IsType<Gate.Failed>(model.Gate).Reason);
+        await model.Prepare();
+        Assert.IsType<Gate.Ready>(model.Gate);
     }
 }
 

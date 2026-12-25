@@ -46,6 +46,7 @@ public sealed class PermissionPolicy(string work, IReadOnlyList<string> readable
     /// リンクや `..` をたどった実際の場所で比べる。まだないファイルは、ある所までさかのぼる。
     internal static bool Contains(string folder, string path)
     {
+        if (path.StartsWith('~')) return false; // ホームの下のこと。
         try
         {
             var (inside, target) = (Real(folder), Real(Path.Combine(folder, path)));

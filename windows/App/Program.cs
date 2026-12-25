@@ -38,7 +38,7 @@ public sealed class App : Application
             var skill = Skill.Bundled(root);
             var storage = Storage.For(skill.AppId);
             var place = AppPlace.Current(skill);
-            var model = new AppModel(new RunModel(skill, storage, ClaudeCommand.Home, Post), storage,
+            var model = new AppModel(new RunModel(skill, storage, ClaudeCommand.Home, Post),
                 () => new Setup(skill, storage, ClaudeCommand.Home, Post, place: place));
             var window = new MainWindow(model);
             window.Opened += (_, _) => _ = prepare ? model.Prepare() : model.Check();

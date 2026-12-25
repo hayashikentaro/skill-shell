@@ -146,6 +146,7 @@ public sealed class RunFolder
     {
         var (name, type) = (Path.GetFileName(path), Extension(path));
         if (Directory.Exists(path)) return $"「{name}」はフォルダです。中のファイルを選んでください。";
+        if (type == "lnk") return $"「{name}」はショートカットです。元のファイルを選んでください。";
         if (field.Copy && WordText.Old.Contains(type)) return $"「{name}」は古い形式です。Wordで開き、「名前を付けて保存」で「Word 文書（.docx）」にしてから入れてください。";
         if (field.Extensions is { } allowed && !allowed.Contains(type)) return $"「{name}」は使えません。使える種類：{string.Join("、", allowed.Except(WordText.Old))}";
         if (field.Extensions == null && !uses.Contains("commands") && Unreadable.TryGetValue(type, out var app)) return $"「{name}」は読めません。{app}でPDFにしてから入れてください。";

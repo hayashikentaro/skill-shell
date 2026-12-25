@@ -17,11 +17,16 @@ final class RunModel: ObservableObject {
     private let storage: Storage
     private let locate: () -> URL?
     private let tools: [URL]
-    var onSignedOut: (() -> Void)?
+    /// 動かしてみて、足りないものがわかったとき（ログインが切れている、`claude` がない、など）。
+    var onMissing: ((Setup.Need) -> Void)?
 
     @Published var phase: Phase = .form
     @Published var values: [String: FieldValue]
     @Published var warning: String?
+    /// 直しがうまくいかなかったときに、前の結果に添える説明。
+    @Published private(set) var notice: String?
+    /// 続きを頼めるか。AIとの会話が終わっていると、頼めない。
+    @Published private(set) var canFollowUp = false
     @Published private(set) var activity = ""
     @Published private(set) var draft = ""
     @Published private(set) var result = ""
@@ -30,10 +35,13 @@ final class RunModel: ObservableObject {
     @Published private(set) var delivered = false
     @Published private(set) var startedAt = Date()
 
-    private var session: ClaudeSession?
+    private var session: ClaudeSession? { didSet { canFollowUp = session != nil } }
     private var folder: RunFolder?
+    /// ファイルを写している途中の作業フォルダ。やめたときは、写し終わってから片づける。
+    private var preparing: RunFolder?
     private var steps: StepRunner?
     private var delivering = false
+    private var cancelling = false
 
     init(skill: Skill, storage: Storage, locate: @escaping () -> URL? = { ClaudeCommand.locate() },
          tools: [URL] = StepRunner.standardFolders) {
@@ -78,6 +86,8 @@ final class RunModel: ObservableObject {
         var current: [URL] = []
         if case .files(let files)? = values[field.id] { current = files }
         var problems: [String] = []
+        // 別名（エイリアス）やリンクを渡されたら、元のファイルを使う。
+        let urls = urls.map { (try? URL(resolvingAliasFileAt: $0, options: .withoutUI)) ?? $0 }
         for url in urls where !current.contains(url) {
             if let problem = RunFolder.reject(url, field: field, uses: skill.uses) {
                 problems.append(problem)
@@ -95,28 +105,43 @@ final class RunModel: ObservableObject {
         end()
         warning = nil
         guard let claude = locate() else {
-            onSignedOut?()
+            onMissing?(.claude)
             return
         }
-        do {
-            let folder = try RunFolder(skill: skill, storage: storage)
-            self.folder = folder
-            let prompt = try folder.prompt(fields: skill.fields, values: values)
-            let session = ClaudeSession(claude: claude, skill: skill, run: folder)
-            session.onEvent = { [weak self] event in
-                MainActor.assumeIsolated { self?.receive(event) }
+        guard let folder = try? RunFolder(skill: skill, storage: storage) else {
+            warning = "作業の準備ができませんでした。空き容量を確かめてください。"
+            return
+        }
+        result = ""
+        files = []
+        begin("準備しています")
+        preparing = folder
+        // ファイルがネットの上（iCloudなど）にあると、写すのに時間がかかる。画面が固まらないよう、裏で行う。
+        DispatchQueue.global(qos: .userInitiated).async { [skill, values] in
+            let made = Result { try folder.prompt(fields: skill.fields, values: values) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.preparing === folder else { return folder.cleanUp() }
+                self.preparing = nil
+                switch made {
+                case .success(let prompt): self.launch(claude, folder, prompt)
+                case .failure(let error):
+                    folder.cleanUp()
+                    self.phase = .form
+                    self.warning = error.localizedDescription
+                }
             }
-            begin("準備しています")
-            result = ""
-            files = []
-            perform(skill.before) { [weak self] log in
-                self?.session = session
-                try session.start(prompt: prompt + (self?.skill.before.isEmpty == false ? folder.prepared(log: log) : ""))
-            }
-        } catch {
-            end()
-            phase = .form
-            warning = error.localizedDescription
+        }
+    }
+
+    private func launch(_ claude: URL, _ folder: RunFolder, _ prompt: String) {
+        self.folder = folder
+        let session = ClaudeSession(claude: claude, skill: skill, run: folder)
+        session.onEvent = { [weak self] event in
+            MainActor.assumeIsolated { self?.receive(event) }
+        }
+        perform(skill.before) { [weak self] log in
+            self?.session = session
+            try session.start(prompt: prompt + (self?.skill.before.isEmpty == false ? folder.prepared(log: log) : ""))
         }
     }
 
@@ -167,19 +192,19 @@ final class RunModel: ObservableObject {
 
     func cancel() {
         guard isWorking, !delivering else { return }
+        if preparing != nil { return back() }
         if let steps {
             steps.cancel()
             self.steps = nil
             return interrupted()
         }
         guard let session else { return }
-        activity = "中止しています"
-        phase = .running
+        begin("中止しています")
+        cancelling = true
         session.interrupt()
         // 応答がないときは、待たせずに終わらせる。
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self, weak session] in
-            guard let self, let session, self.session === session, self.isWorking,
-                  self.activity == "中止しています" else { return }
+            guard let self, let session, self.session === session, self.isWorking, self.cancelling else { return }
             self.end()
             self.interrupted()
         }
@@ -200,6 +225,7 @@ final class RunModel: ObservableObject {
 
     /// 裏で動いているものを終わらせ、複製を片づける。結果は残る。
     func end() {
+        preparing = nil
         steps?.cancel()
         steps = nil
         session?.stop()
@@ -213,16 +239,24 @@ final class RunModel: ObservableObject {
     private func begin(_ label: String) {
         activity = label
         draft = ""
+        notice = nil
+        cancelling = false
         startedAt = Date()
         phase = .running
     }
 
+    /// 前の結果があれば、そこに戻る。
     private func interrupted() {
-        // 続きを頼めるのは、AIとの会話が残っているときだけ。
-        if result.isEmpty || session == nil { back() } else { phase = .done }
+        if result.isEmpty { back() } else { phase = .done }
     }
 
     private func receive(_ event: SessionEvent) {
+        switch event {
+        // 中止を押したあとに届いた途中経過は、出さない。
+        case .activity, .text, .question, .permission:
+            if cancelling { return }
+        case .finished, .interrupted, .failed, .closed: cancelling = false
+        }
         switch event {
         case .activity(let label):
             activity = label
@@ -243,6 +277,8 @@ final class RunModel: ObservableObject {
             interrupted()
         case .failed(let failure):
             fail(failure)
+        case .closed:
+            session = nil
         }
     }
 
@@ -272,19 +308,31 @@ final class RunModel: ObservableObject {
     }
 
     private func fail(_ failure: SessionEvent.Failure) {
-        end()
+        let reason: String
+        var advice = ""
         switch failure {
-        case .signedOut:
-            phase = .form
-            onSignedOut?()
+        case .signedOut, .outdated:
+            end()
+            interrupted()
+            onMissing?(failure == .signedOut ? .login : .claude)
+            return
         case .limit(let date):
             let format = DateFormatter()
             format.locale = Locale(identifier: "ja_JP")
             format.setLocalizedDateFormatFromTemplate("MdHmm")
             let when = date.map { "\(format.string(from: $0))ごろに、また使えるようになります。" } ?? "しばらくしてから、もう一度試してください。"
-            phase = .failed("いまは、Claudeを使える量の上限に達しています。\n\(when)")
+            reason = "いまは、Claudeを使える量の上限に達しています。\n\(when)"
         case .other(let detail):
-            phase = .failed("うまくいきませんでした。もう一度試してください。\n\n\(detail)")
+            reason = detail
+            advice = "うまくいきませんでした。もう一度試してください。\n\n"
         }
+        // できていた結果は、直しに失敗しても残す。
+        if !result.isEmpty {
+            notice = "直せませんでした。下は、直す前の結果です。\n\(reason)"
+            phase = .done
+            return
+        }
+        end()
+        phase = .failed(advice + reason)
     }
 }

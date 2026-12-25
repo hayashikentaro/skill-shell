@@ -183,6 +183,9 @@ public struct Skill: Identifiable, Equatable, Sendable {
             guard seen.insert(field.id).inserted else {
                 throw SkillError("app.json の入力欄「\(field.id)」が重複しています。")
             }
+            guard field.id != "work" else {
+                throw SkillError("app.json の入力欄の id に「work」は使えません。作業フォルダを指す {work} と重なります。")
+            }
             if field.type == .choice, field.options.isEmpty {
                 throw SkillError("app.json の入力欄「\(field.label)」に options がありません。")
             }

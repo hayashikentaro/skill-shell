@@ -28,7 +28,8 @@ try {
     if ((Test-Path $command) -and -not (Get-Content -Raw -Encoding UTF8 $command).Contains($mark)) {
         Stop-Install "別の $name がすでに入っています（$command）。上書きしません。"
     }
-    $temporary = Join-Path $env:TEMP ([Guid]::NewGuid())
+    # 入れる場所と同じドライブに作る。別のドライブだと、フォルダのまま移せない。
+    $temporary = "$env:LOCALAPPDATA\SkillShell\$([Guid]::NewGuid())"
     New-Item -ItemType Directory "$temporary\new" | Out-Null
 
     if (-not (Test-Path "$root\$binary") -or -not (Test-Path "$root\version") -or (Get-Content "$root\version") -ne $sha) {

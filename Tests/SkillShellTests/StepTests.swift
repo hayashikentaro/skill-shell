@@ -92,4 +92,18 @@ final class StepTests: TemporaryFolderTestCase {
         run.addFiles([second], to: run.skill.fields[0])
         XCTAssertEqual(run.values["video"], .files([second]))
     }
+
+    func testAliasesAndLinksLeadToTheOriginal() throws {
+        let run = RunModel(skill: try skill("s", app: app), storage: storage)
+        let original = try write("元/1.mp4", "").resolvingSymlinksInPath()
+        let alias = folder.appendingPathComponent("1 のエイリアス"), link = folder.appendingPathComponent("link.mp4")
+        try URL.writeBookmarkData(original.bookmarkData(options: .suitableForBookmarkFile), to: alias)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: original)
+        for given in [alias, link] {
+            run.reset()
+            run.addFiles([given], to: run.skill.fields[0])
+            guard case .files(let files)? = run.values["video"] else { return XCTFail() }
+            XCTAssertEqual(files.map { $0.resolvingSymlinksInPath() }, [original], run.warning ?? "")
+        }
+    }
 }

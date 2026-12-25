@@ -27,7 +27,7 @@ let output = URL(fileURLWithPath: paths[1], isDirectory: true)
 var failed = false
 for path in paths.dropFirst(2) {
     do {
-        let folder = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+        let folder = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath()
         if makeSet, !FileManager.default.fileExists(atPath: folder.appendingPathComponent("app.json").path) {
             print("画面の定義がないので、Claudeに案を作ってもらいます：\(folder.lastPathComponent)")
             let guide = try String(contentsOfFile: "docs/skill-format.md", encoding: .utf8)

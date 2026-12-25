@@ -106,6 +106,35 @@ final class SetupTests: TemporaryFolderTestCase {
         await wait(broken) { if case .failed(let text) = $0 { return text.contains("インターネット") && !text.contains("curl") } else { return false } }
     }
 
+    func testBrokenClaudeIsReplaced() async throws {
+        let claude = try write("山田 太郎/.local/bin/claude", "#!/bin/bash\necho \"error: unknown option '--json'\" >&2; exit 1\n")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
+        let model = try model(app: "{}")
+        await model.check()
+        guard case .failed = model.gate else { return XCTFail("\(model.gate)") }
+        model.prepare()
+        await wait(model) { $0 == .needed([.login]) }
+        model.prepare()
+        await wait(model) { $0 == .ready }
+        XCTAssertEqual(order, ["claude", "login"])
+    }
+
+    /// 「ログイン済み」と答えるのに、動かすと切れていることがある。
+    func testExpiredLoginIsRememberedUntilDone() async throws {
+        let first = try model(app: "{}")
+        first.prepare()
+        await wait(first) { $0 == .ready }
+        await first.check(missing: .login)
+        XCTAssertEqual(first.gate, .needed([.login]))
+        await first.check()
+        XCTAssertEqual(first.gate, .needed([.login]), "やめても、忘れない")
+        first.prepare()
+        await wait(first) { $0 == .ready }
+        XCTAssertEqual(order, ["claude", "login", "login"])
+        await first.check()
+        XCTAssertEqual(first.gate, .ready)
+    }
+
     func testStoppingEndsTheWholeInstall() async throws {
         let model = try model(app: "{}", installer: ["-c", "sleep 30 & echo $! > \"$HOME/pid\"; wait"])
         model.prepare()

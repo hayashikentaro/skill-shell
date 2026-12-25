@@ -23,36 +23,44 @@ final class AppModel: ObservableObject {
     private let makeSetup: (Skill) -> Setup
     private var setup: Setup?
     private var updating = false
+    /// 動かしてみてわかった、足りないもの。調べただけでは「足りている」に見えるので、用意が済むまで覚えておく。
+    private var missing: Setup.Need?
 
     init(skill: Result<Skill, Error>, storage: Storage, gate: Gate = .checking, setup: ((Skill) -> Setup)? = nil) {
         self.storage = storage
         self.gate = gate
         makeSetup = setup ?? { Setup(skill: $0, storage: storage) }
         run = skill.map { RunModel(skill: $0, storage: storage) }
-        (try? run.get())?.onSignedOut = { [weak self] in Task { await self?.check(signedOut: true) } }
+        (try? run.get())?.onMissing = { [weak self] need in Task { await self?.check(missing: need) } }
     }
 
-    /// 足りないものがあるかを確かめる。使っている途中でログインが切れたときは `signedOut` を付ける。
-    func check(signedOut: Bool = false) async {
+    /// 足りないものがあるかを確かめる。
+    func check(missing found: Setup.Need? = nil) async {
         guard let skill = try? run.get().skill else { return }
+        if let found { missing = found }
         gate = .checking
         let setup = makeSetup(skill)
-        let (needs, problem) = await setup.needs()
+        let (needs, problem) = await self.needs(setup)
         if let problem { gate = .failed(problem) } else if !needs.isEmpty { gate = .needed(needs) }
-        else if signedOut { gate = .needed([.login]) }
         else if setup.toolsAreOld { start([.tools], updating: true) } else { gate = .ready }
+    }
+
+    private func needs(_ setup: Setup) async -> (needs: [Setup.Need], problem: String?) {
+        var (needs, problem) = await setup.needs()
+        if let missing, !needs.contains(missing) { needs = missing == .claude ? [.claude] + needs : needs + [missing] }
+        return (needs, problem)
     }
 
     /// 足りないものを確かめ直してから用意する。前に途中で止まっていても、続きから進む。
     func prepare() {
         guard let skill = try? run.get().skill else { return }
-        let expired = gate == .needed([.login])
         stopSetup()
         gate = .checking
         Task {
-            let (needs, problem) = await makeSetup(skill).needs()
+            let (needs, problem) = await self.needs(makeSetup(skill))
             guard gate == .checking else { return }
-            if let problem { gate = .failed(problem) } else { start(needs.isEmpty && expired ? [.login] : needs) }
+            // 入っているのに答えない `claude` は、入れ直す。
+            start(problem == nil || needs.contains(.claude) ? needs : [.claude] + needs)
         }
     }
 
@@ -66,9 +74,13 @@ final class AppModel: ObservableObject {
             MainActor.assumeIsolated { self?.gate = .preparing(progress) }
         } completion: { [weak self] outcome in
             MainActor.assumeIsolated {
-                self?.setup = nil
-                if case .failure(let error) = outcome, !updating { self?.gate = .failed(error.message) } else { self?.gate = .ready }
+                guard let self else { return }
+                self.setup = nil
                 NSApp?.activate(ignoringOtherApps: true) // ブラウザから、アプリに戻す。
+                if case .failure(let error) = outcome, !updating { self.gate = .failed(error.message); return }
+                if !updating { self.missing = nil }
+                // 入れ直しただけのときは、ログインが要るかがまだわからない。
+                if needs.contains(.claude), !needs.contains(.login) { Task { await self.check() } } else { self.gate = .ready }
             }
         }
     }

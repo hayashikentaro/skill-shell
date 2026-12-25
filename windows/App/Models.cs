@@ -18,6 +18,10 @@ public sealed class RunModel
     /// 欄の値。文章は string、チェックは bool、ファイルは List<string>。
     public Dictionary<string, object> Values { get; private set; }
     public string? Warning { get; private set; }
+    /// 直しがうまくいかなかったときに、前の結果に添える説明。
+    public string? Notice { get; private set; }
+    /// 続きを頼めるか。AIとの会話が終わっていると、頼めない。
+    public bool CanFollowUp => session != null;
     public string Activity { get; private set; } = "";
     public string Draft { get; private set; } = "";
     public string Result { get; private set; } = "";
@@ -27,7 +31,10 @@ public sealed class RunModel
     public DateTime StartedAt { get; private set; }
 
     public event Action? Changed;
-    public Action? OnSignedOut;
+    /// 動かしてみて、足りないものがわかったとき（ログインが切れている、`claude` がない、など）。
+    public Action<Need>? OnMissing;
+    /// 使う人が見ていないかもしれないときに、知らせる。
+    public Action? OnAttention;
 
     readonly Storage storage;
     readonly string home;
@@ -35,7 +42,9 @@ public sealed class RunModel
     ClaudeSession? session;
     RunFolder? folder;
     StepRunner? steps;
-    bool delivering;
+    /// ファイルを写している途中の作業フォルダ。やめたときは、写し終わってから片づける。
+    RunFolder? preparing;
+    bool delivering, cancelling;
 
     public RunModel(Skill skill, Storage storage, string home, Action<Action> post)
     {
@@ -86,34 +95,45 @@ public sealed class RunModel
         Set(field.Id, current);
     }
 
-    public void Start()
+    public async void Start()
     {
         if (Missing != null || IsWorking) return;
         End();
         Warning = null;
-        if (ClaudeCommand.Locate(home) is not { } claude) { OnSignedOut?.Invoke(); return; }
-        try
+        if (ClaudeCommand.Locate(home) is not { } claude) { OnMissing?.Invoke(Need.Claude); return; }
+        RunFolder folder;
+        try { folder = new RunFolder(Skill, storage); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            var environment = ClaudeCommand.CleanEnvironment(home);
-            var folder = this.folder = new RunFolder(Skill, storage);
-            var prompt = folder.Prompt(Skill.Fields, Values);
-            ClaudeSession? next = null;
-            next = new ClaudeSession(claude, Skill, folder, environment, post, item => { if (session == next) Receive(item); });
-            Result = "";
-            Files = [];
-            Begin("準備しています");
-            Perform(Skill.Before, log =>
-            {
-                session = next;
-                next.Start(prompt + (Skill.Before.Count > 0 ? folder.Prepared(log) : ""));
-            });
+            Warning = "作業の準備ができませんでした。空き容量を確かめてください。";
+            Changed?.Invoke();
+            return;
         }
-        catch (Exception error) when (error is SkillException or IOException or UnauthorizedAccessException)
+        (Result, Files) = ("", []);
+        Begin("準備しています");
+        preparing = folder;
+        var (values, prompt, problem) = (new Dictionary<string, object>(Values), "", "");
+        // ファイルがネットの上（OneDriveなど）にあると、写すのに時間がかかる。画面が固まらないよう、裏で行う。
+        try { prompt = await Task.Run(() => folder.Prompt(Skill.Fields, values)); }
+        catch (Exception error) when (error is SkillException or IOException or UnauthorizedAccessException) { problem = error.Message; }
+        if (preparing != folder) { folder.CleanUp(); return; }
+        preparing = null;
+        if (problem == "") { Launch(claude, folder, prompt); return; }
+        folder.CleanUp();
+        Warning = problem;
+        Move(new Phase.Form());
+    }
+
+    void Launch(string claude, RunFolder folder, string prompt)
+    {
+        this.folder = folder;
+        ClaudeSession? next = null;
+        next = new ClaudeSession(claude, Skill, folder, ClaudeCommand.CleanEnvironment(home), post, item => { if (session == next) Receive(item); });
+        Perform(Skill.Before, log =>
         {
-            End();
-            Warning = error.Message;
-            Move(new Phase.Form());
-        }
+            session = next;
+            next.Start(prompt + (Skill.Before.Count > 0 ? folder.Prepared(log) : ""));
+        });
     }
 
     /// アプリ自身の処理を動かす。失敗したら、その理由を出して終わる。
@@ -151,6 +171,7 @@ public sealed class RunModel
     public async void Cancel()
     {
         if (!IsWorking || delivering) return;
+        if (preparing != null) { Back(); return; }
         if (steps != null)
         {
             steps.Cancel();
@@ -159,12 +180,12 @@ public sealed class RunModel
             return;
         }
         if (session is not { } current) return;
-        Activity = "中止しています";
-        Move(new Phase.Running());
+        Begin("中止しています");
+        cancelling = true;
         current.Interrupt();
         // 応答がないときは、待たせずに終わらせる。
         await Task.Delay(5000);
-        if (session != current || !IsWorking || Activity != "中止しています") return;
+        if (session != current || !IsWorking || !cancelling) return;
         End();
         Interrupted();
     }
@@ -178,6 +199,7 @@ public sealed class RunModel
     /// 裏で動いているものを終わらせ、複製を片づける。結果は残る。
     public void End()
     {
+        preparing = null;
         steps?.Cancel();
         steps = null;
         session?.Stop();
@@ -190,30 +212,37 @@ public sealed class RunModel
 
     void Begin(string label)
     {
-        (Activity, Draft, StartedAt) = (label, "", DateTime.Now);
+        (Activity, Draft, Notice, cancelling, StartedAt) = (label, "", null, false, DateTime.Now);
         Move(new Phase.Running());
     }
 
     void Move(Phase phase) { Phase = phase; Changed?.Invoke(); }
 
-    // 続きを頼めるのは、AIとの会話が残っているときだけ。
-    void Interrupted() { if (Result == "" || session == null) Back(); else Move(new Phase.Done()); }
+    /// 前の結果があれば、そこに戻る。
+    void Interrupted() { if (Result == "") Back(); else Move(new Phase.Done()); }
 
     void Receive(SessionEvent item)
     {
+        // 中止を押したあとに届いた途中経過は、出さない。
+        if (item is SessionEvent.Activity or SessionEvent.Text or SessionEvent.Asked or SessionEvent.Permission) { if (cancelling) return; }
+        else cancelling = false;
         switch (item)
         {
             case SessionEvent.Activity activity: (Activity, Draft) = (activity.Label, ""); Changed?.Invoke(); break;
             case SessionEvent.Text text: Draft += text.Value; Changed?.Invoke(); break;
-            case SessionEvent.Asked asked: Move(new Phase.Asking(asked.Id, asked.Questions)); break;
-            case SessionEvent.Permission ask: Move(new Phase.Permitting(ask.Id, ask.Title, ask.Detail, ask.Remember)); break;
+            case SessionEvent.Asked asked: Move(new Phase.Asking(asked.Id, asked.Questions)); OnAttention?.Invoke(); break;
+            case SessionEvent.Permission ask: Move(new Phase.Permitting(ask.Id, ask.Title, ask.Detail, ask.Remember)); OnAttention?.Invoke(); break;
             case SessionEvent.Finished finished: Perform(Skill.After, _ => Deliver(finished.Value)); break;
             case SessionEvent.Interrupted: Interrupted(); break;
-            case SessionEvent.SignedOut: End(); Move(new Phase.Form()); OnSignedOut?.Invoke(); break;
+            case SessionEvent.SignedOut or SessionEvent.Outdated:
+                End();
+                Interrupted();
+                OnMissing?.Invoke(item is SessionEvent.SignedOut ? Need.Login : Need.Claude);
+                break;
+            case SessionEvent.Closed: session = null; Changed?.Invoke(); break;
             case SessionEvent.Limit limit:
                 var when = limit.Reset is { } time ? $"{time.LocalDateTime:M/d H:mm}ごろに、また使えるようになります。" : "しばらくしてから、もう一度試してください。";
-                End();
-                Move(new Phase.Failed("いまは、Claudeを使える量の上限に達しています。\n" + when));
+                Stop("いまは、Claudeを使える量の上限に達しています。\n" + when);
                 break;
             case SessionEvent.Failed failed: Fail(failed.Reason); break;
         }
@@ -234,12 +263,22 @@ public sealed class RunModel
         Result = text;
         current.Keep(text);
         Move(new Phase.Done());
+        OnAttention?.Invoke();
     }
 
-    void Fail(string reason)
+    void Fail(string reason) => Stop(reason, "うまくいきませんでした。もう一度試してください。\n\n");
+
+    void Stop(string reason, string advice = "")
     {
+        // できていた結果は、直しに失敗しても残す。
+        if (Result != "")
+        {
+            Notice = "直せませんでした。下は、直す前の結果です。\n" + reason;
+            Move(new Phase.Done());
+            return;
+        }
         End();
-        Move(new Phase.Failed("うまくいきませんでした。もう一度試してください。\n\n" + reason));
+        Move(new Phase.Failed(advice + reason));
     }
 }
 
@@ -258,50 +297,68 @@ public sealed class AppModel
 {
     public Gate Gate { get; private set; } = new Gate.Checking();
     public RunModel Run { get; }
-    public Storage Storage { get; }
     public event Action? Changed;
+    /// 準備が終わったとき。ブラウザから、アプリに戻す。
+    public Action? OnPrepared;
     /// 決まった場所に入れて、そちらを開き直したとき。
     public Action? OnMoved;
 
     readonly Func<Setup> makeSetup;
     Setup? setup;
     bool updating;
+    /// 動かしてみてわかった、足りないもの。調べただけでは「足りている」に見えるので、用意が済むまで覚えておく。
+    Need? missing;
 
-    public AppModel(RunModel run, Storage storage, Func<Setup> makeSetup)
+    public AppModel(RunModel run, Func<Setup> makeSetup)
     {
-        (Run, Storage, this.makeSetup) = (run, storage, makeSetup);
-        run.OnSignedOut = () => _ = Check(signedOut: true);
+        (Run, this.makeSetup) = (run, makeSetup);
+        run.OnMissing = need => _ = Check(need);
     }
 
     void Move(Gate gate) { Gate = gate; Changed?.Invoke(); }
 
-    /// 足りないものがあるかを確かめる。使っている途中でログインが切れたときは `signedOut` を付ける。
-    public async Task Check(bool signedOut = false)
+    /// 思わぬことが起きても、「確かめています」のまま止まらず、やり直せるようにする。
+    async Task Safely(Func<Task> work)
     {
+        try { await work(); }
+        catch (Exception error) { setup = null; Move(new Gate.Failed("うまくいきませんでした。もう一度試してください。\n\n" + error.Message)); }
+    }
+
+    async Task<(List<Need> Needs, string? Problem)> Needs(Setup setup)
+    {
+        var (needs, problem) = await setup.Needs();
+        if (missing is { } need && !needs.Contains(need)) { if (need == Need.Claude) needs.Insert(0, need); else needs.Add(need); }
+        return (needs, problem);
+    }
+
+    /// 足りないものがあるかを確かめる。
+    public Task Check(Need? found = null) => Safely(async () =>
+    {
+        missing = found ?? missing;
         Move(new Gate.Checking());
         var setup = makeSetup();
-        var (needs, problem) = await setup.Needs();
+        var (needs, problem) = await Needs(setup);
         if (problem != null) Move(new Gate.Failed(problem));
         // アプリの入れ替えだけなら、聞かずに進める。
         else if (needs is [Need.App]) await Start(needs, false);
         else if (needs.Count > 0) Move(new Gate.Needed(needs));
-        else if (signedOut) Move(new Gate.Needed([Need.Login]));
         else if (setup.ToolsAreOld) await Start([Need.Tools], true);
         else Move(new Gate.Ready());
-    }
+    });
 
     /// 足りないものを確かめ直してから用意する。前に途中で止まっていても、続きから進む。
-    public async Task Prepare()
+    public Task Prepare() => Safely(async () =>
     {
-        var expired = Gate is Gate.Needed { Needs: [Need.Login] };
         setup?.Cancel();
+        setup = null; // 止めたほうの後始末が、新しいほうの画面を変えないように。
         var checking = new Gate.Checking();
         Move(checking);
-        var (needs, problem) = await makeSetup().Needs();
+        var (needs, problem) = await Needs(makeSetup());
         if (!ReferenceEquals(Gate, checking)) return;
-        if (problem != null) Move(new Gate.Failed(problem));
-        else await Start(needs.Count == 0 && expired ? [Need.Login] : needs, false);
-    }
+        // 入っているのに答えない `claude` は、入れ直す。
+        if (problem != null && !needs.Contains(Need.Claude)) needs.Insert(needs.Contains(Need.App) ? 1 : 0, Need.Claude);
+        await Start(needs, false);
+    });
 
     /// `updating` は、アプリが新しくなったときの道具の入れ直し。失敗しても、今ある道具で使い始められる。
     async Task Start(IReadOnlyList<Need> needs, bool updating)
@@ -312,7 +369,11 @@ public sealed class AppModel
         if (setup != current) return;
         setup = null;
         if (current.Moved) { OnMoved?.Invoke(); return; }
-        Move(failure != null && !updating ? new Gate.Failed(failure) : new Gate.Ready());
+        OnPrepared?.Invoke();
+        if (failure != null && !updating) { Move(new Gate.Failed(failure)); return; }
+        if (!updating) missing = null;
+        // 入れ直しただけのときは、ログインが要るかがまだわからない。
+        if (needs.Contains(Need.Claude) && !needs.Contains(Need.Login)) await Check(); else Move(new Gate.Ready());
     }
 
     public void StopPreparing()

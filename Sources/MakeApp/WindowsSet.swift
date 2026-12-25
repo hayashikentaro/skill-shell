@@ -15,7 +15,7 @@ enum WindowsSet {
         defer { try? files.removeItem(at: staging) }
         let program = staging.appendingPathComponent("zip/\(name).exe")
         try files.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try files.copyItem(at: skill.folder, to: staging.appendingPathComponent(skill.id))
+        try SkillCopy.make(of: skill, at: staging.appendingPathComponent(skill.id))
         for (type, file, sizes) in [("com.microsoft.ico", "icon.ico", [16, 32, 48, 128, 256]), ("public.png", "icon.png", [256])] {
             try icon(type, title: skill.title, color: skill.color, sizes: sizes, to: staging.appendingPathComponent(file))
         }

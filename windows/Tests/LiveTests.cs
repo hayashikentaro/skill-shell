@@ -37,7 +37,7 @@ public class LiveTests : TemporaryFolder
         Only("SKILLSHELL_INSTALL");
         var skill = new Skill(Path.Combine(Repo, "Skills", "polite-mail"));
         var run = new RunModel(skill, Storage, ClaudeCommand.Home, Post);
-        var model = new AppModel(run, Storage, () => new Setup(skill, Storage, ClaudeCommand.Home, Post));
+        var model = new AppModel(run, () => new Setup(skill, Storage, ClaudeCommand.Home, Post));
         await model.Check();
         Assert.Equal([Need.Claude, Need.Login], Assert.IsType<Gate.Needed>(model.Gate).Needs);
         _ = model.Prepare();
@@ -51,7 +51,7 @@ public class LiveTests : TemporaryFolder
 
         // ログイン前でも、本物がスキルを見つけ、ログインが必要だと返すところまでは確かめられる。
         var asked = false;
-        run.OnSignedOut = () => asked = true;
+        run.OnMissing = _ => asked = true;
         foreach (var field in skill.Fields.Where(field => field.Type is FieldKind.Text or FieldKind.Line)) run.Set(field.Id, "明日の会議を1時間遅らせたい");
         run.Start();
         await Until(() => asked || run.Phase is Phase.Failed or Phase.Done, () => $"{run.Phase} {run.Activity}", 90);

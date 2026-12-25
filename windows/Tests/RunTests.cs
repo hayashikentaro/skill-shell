@@ -53,6 +53,69 @@ public class RunTests : TemporaryFolder
         run.End();
     }
 
+    /// サイトの確認は、2つ同時に来ることがある。
+    [AvaloniaFact]
+    public async Task RequestsAtTheSameTimeAreAskedOneByOne()
+    {
+        static string Ask(string id, string url) =>
+            """say {"type":"control_request","request_id":"ID","request":{"subtype":"can_use_tool","tool_name":"WebFetch","input":{"url":"URL"}}}""".Replace("ID", id).Replace("URL", url) + "\n";
+        var run = Model(MakeSkill("w", """{"uses":["web"]}"""), Ready + Ask("a", "https://a.example/1") + Ask("b", "https://b.example/1") + Ask("a2", "https://a.example/2")
+            + Ask("c", "https://c.example/1") + "next\nnext\nnext\nnext\n" + Result("終わり"));
+        run.Set("request", "調べて");
+        run.Start();
+        foreach (var (id, host) in new[] { ("a", "a.example"), ("b", "b.example"), ("c", "c.example") })
+        {
+            await Until(run, phase => phase is Phase.Permitting asking && asking.Id == id);
+            await Task.Delay(50);
+            Assert.Equal(host, Assert.IsType<Phase.Permitting>(run.Phase).Remember);
+            if (id == "b") run.Refuse(id); else run.Permit(id, host);
+        }
+        await Until(run, phase => phase is Phase.Done);
+        var replies = Log().Where(line => line["response"] != null).Select(line => line["response"]!).ToList();
+        Assert.Equal(["a", "b", "a2", "c"], replies.Select(reply => (string?)reply["request_id"])); // 許可したサイトは、もう聞かない。
+        Assert.Equal(["allow", "deny", "allow", "allow"], replies.Select(reply => (string?)reply["response"]!["behavior"]));
+        run.End();
+    }
+
+    [AvaloniaFact]
+    public async Task FailedFollowUpKeepsTheResult()
+    {
+        var run = Asked(Result("一回目") + """
+            say {"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}
+            say {"type":"result","is_error":true,"result":"limit"}
+            next
+            exit 3
+            """);
+        run.Start();
+        await Until(run, phase => phase is Phase.Done);
+        run.FollowUp("短く");
+        await Until(run, phase => phase is Phase.Done);
+        Assert.Equal("一回目", run.Result);
+        Assert.Contains("上限", run.Notice);
+        Assert.True(run.CanFollowUp);
+        run.FollowUp("短く");
+        Assert.Null(run.Notice);
+        await Until(() => run.Phase is Phase.Done && !run.CanFollowUp, () => run.Phase);
+        Assert.Equal("一回目", run.Result);
+        Assert.NotNull(run.Notice);
+    }
+
+    [AvaloniaFact]
+    public async Task CancelBeforeAskingSendsNothing()
+    {
+        var run = Model(MakeSkill(), "next\nsleep\n");
+        run.Set("request", "お願い");
+        run.Start();
+        run.Cancel();
+        Assert.IsType<Phase.Form>(run.Phase);
+        run.Start();
+        var pid = await Pid();
+        run.Cancel();
+        Assert.IsType<Phase.Form>(run.Phase);
+        await Gone(pid);
+        Assert.Single(Log()); // 頼む前なら、使用量を使わない。
+    }
+
     [AvaloniaFact]
     public async Task CancelReturnsToFormWithInputKept()
     {
@@ -68,10 +131,15 @@ public class RunTests : TemporaryFolder
     public async Task FailuresAreExplained()
     {
         var signedOut = Asked("""say {"type":"result","is_error":true,"result":"Not logged in · Please run /login"}""" + "\nnext\n");
-        var asked = false;
-        signedOut.OnSignedOut = () => asked = true;
+        Need? missing = null;
+        signedOut.OnMissing = need => missing = need;
         signedOut.Start();
-        await Until(() => asked, () => signedOut.Phase);
+        await Until(() => missing == Need.Login, () => signedOut.Phase);
+
+        var old = Asked("err error: unknown option '--restricted'\nexit 1");
+        old.OnMissing = need => missing = need;
+        old.Start();
+        await Until(() => missing == Need.Claude, () => old.Phase);
 
         var limited = Asked("""
             say {"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1798150800}}

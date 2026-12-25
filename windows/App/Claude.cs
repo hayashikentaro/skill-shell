@@ -34,13 +34,15 @@ public static class ClaudeCommand
     /// 必要なものだけを渡す。APIキーなどを渡さず、必ず本人のログインで動かすため。
     public static Dictionary<string, string> CleanEnvironment(string home, IReadOnlyDictionary<string, string>? current = null)
     {
-        current ??= Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
-            .ToDictionary(pair => (string)pair.Key, pair => (string?)pair.Value ?? "", StringComparer.OrdinalIgnoreCase);
-        var result = current.Where(pair => Kept.Contains(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
+        // 大文字と小文字だけが違う同じ名前（Path と PATH など）が、両方あることがある。
+        var all = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (current != null) foreach (var (key, value) in current) all[key] = value;
+        else foreach (System.Collections.DictionaryEntry pair in Environment.GetEnvironmentVariables()) all[(string)pair.Key] = (string?)pair.Value ?? "";
+        var result = all.Where(pair => Kept.Contains(pair.Key)).ToDictionary(StringComparer.OrdinalIgnoreCase);
         if (OperatingSystem.IsWindows())
         {
             result["USERPROFILE"] = home;
-            result["PATH"] = Path.Combine(home, ".local", "bin") + ";" + current.GetValueOrDefault("PATH");
+            result["PATH"] = Path.Combine(home, ".local", "bin") + ";" + all.GetValueOrDefault("PATH");
         }
         else
         {
@@ -109,7 +111,11 @@ public abstract record SessionEvent
     public sealed record Interrupted : SessionEvent;
     public sealed record SignedOut : SessionEvent;
     public sealed record Limit(DateTimeOffset? Reset) : SessionEvent;
+    /// `claude` が古くて、このアプリの頼み方を知らない。
+    public sealed record Outdated : SessionEvent;
     public sealed record Failed(string Reason) : SessionEvent;
+    /// コマンドが終わり、続きを頼めなくなった。
+    public sealed record Closed : SessionEvent;
 }
 
 /// 公式の `claude` コマンドを裏で動かし、1行ずつのJSONでやり取りする。
@@ -121,6 +127,8 @@ public sealed class ClaudeSession
     readonly Action<SessionEvent> onEvent;
     readonly Action<Action> post;
     readonly Dictionary<string, JsonNode?> pending = [];
+    /// 使う人に聞くもの。2つ以上が同時に来ることがあるので、先頭から1つずつ出す。
+    readonly List<string> asking = [];
     readonly StringBuilder errors = new();
     Task writing = Task.CompletedTask;
     string? firstPrompt;
@@ -198,6 +206,14 @@ public sealed class ClaudeSession
 
     public void Interrupt()
     {
+        // まだ頼んでいないなら、頼まずに終わる。
+        if (firstPrompt != null)
+        {
+            (firstPrompt, busy) = (null, false);
+            onEvent(new SessionEvent.Interrupted());
+            return;
+        }
+        asking.Clear();
         foreach (var id in pending.Keys.ToList()) Reply(id, Denied("使う人が中止しました。"));
         Write(new JsonObject
         {
@@ -238,6 +254,15 @@ public sealed class ClaudeSession
             ["type"] = "control_response",
             ["response"] = new JsonObject { ["subtype"] = "success", ["request_id"] = id, ["response"] = response },
         });
+        Drop(id);
+    }
+
+    /// 答えが出たものを列から外し、待っているものがあれば次を聞く。
+    void Drop(string id)
+    {
+        var first = asking.FirstOrDefault() == id;
+        asking.Remove(id);
+        if (first && asking.Count > 0) Ask(asking[0]);
     }
 
     void Write(JsonObject message)
@@ -254,11 +279,16 @@ public sealed class ClaudeSession
 
     void Ended()
     {
-        if (stopped || !busy) return;
-        busy = false;
-        string detail;
-        lock (errors) detail = errors.ToString().Trim();
-        onEvent(signedOut ? new SessionEvent.SignedOut() : new SessionEvent.Failed(detail == "" ? "途中で終了しました。" : detail));
+        if (stopped) return;
+        if (busy)
+        {
+            busy = false;
+            string detail;
+            lock (errors) detail = errors.ToString().Trim();
+            onEvent(signedOut ? new SessionEvent.SignedOut() : detail.Contains("unknown option") ? new SessionEvent.Outdated()
+                : new SessionEvent.Failed(detail == "" ? "途中で終了しました。" : detail));
+        }
+        onEvent(new SessionEvent.Closed());
     }
 
     static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue(out string? text) ? text : null;
@@ -270,7 +300,7 @@ public sealed class ClaudeSession
         {
             case "control_response": Started(message["response"]); break;
             case "control_request": Requested(message); break;
-            case "control_cancel_request": if (Text(message["request_id"]) is { } id) pending.Remove(id); break;
+            case "control_cancel_request": if (Text(message["request_id"]) is { } id) { pending.Remove(id); Drop(id); } break;
             case "stream_event":
                 var delta = message["event"]?["delta"];
                 if (Text(delta?["type"]) == "text_delta" && Text(delta!["text"]) is { } piece) onEvent(new SessionEvent.Text(piece));
@@ -316,16 +346,23 @@ public sealed class ClaudeSession
         pending[id] = request;
         if (tool == "AskUserQuestion")
         {
-            var questions = Questions(request["input"]);
-            if (questions.Count == 0) Deny(id); else onEvent(new SessionEvent.Asked(id, questions));
-            return;
+            if (Questions(request["input"]).Count == 0) { Deny(id); return; }
         }
-        switch (policy.Decide(tool, request["input"]))
+        else switch (policy.Decide(tool, request["input"]))
         {
-            case Decision.Allow: Allow(id, null); break;
-            case Decision.Deny deny: Reply(id, Denied(deny.Reason)); break;
-            case Decision.Ask ask: onEvent(new SessionEvent.Permission(id, ask.Title, ask.Detail, ask.Remember)); break;
+            case Decision.Allow: Allow(id, null); return;
+            case Decision.Deny deny: Reply(id, Denied(deny.Reason)); return;
         }
+        asking.Add(id);
+        if (asking.Count == 1) Ask(id);
+    }
+
+    void Ask(string id)
+    {
+        var (tool, input) = (Text(pending[id]?["tool_name"]) ?? "", pending[id]?["input"]);
+        if (tool == "AskUserQuestion") onEvent(new SessionEvent.Asked(id, Questions(input)));
+        else if (policy.Decide(tool, input) is Decision.Ask ask) onEvent(new SessionEvent.Permission(id, ask.Title, ask.Detail, ask.Remember));
+        else Allow(id, null); // 前の答えで、もう許可されていることがある。
     }
 
     static List<Question> Questions(JsonNode? input) =>

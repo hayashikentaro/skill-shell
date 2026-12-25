@@ -252,7 +252,7 @@ private struct QuestionView: View {
                 Button("中止") { run.cancel() }.controlSize(.large)
                 Spacer()
                 Button {
-                    run.answer(id, Dictionary(uniqueKeysWithValues: questions.map { ($0.text, answer($0)) }))
+                    run.answer(id, Dictionary(questions.map { ($0.text, answer($0)) }) { first, _ in first })
                 } label: { Text("これで続ける").font(.headline).padding(.horizontal, 18) }
                     .buttonStyle(.borderedProminent).controlSize(.large)
                     .keyboardShortcut(.return, modifiers: .command)
@@ -325,11 +325,20 @@ private struct FailedView: View {
     @ObservedObject var run: RunModel
     let message: String
 
+    private var text: some View {
+        Text(message).multilineTextAlignment(.center).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 520)
+    }
+
     var body: some View {
         VStack(spacing: 18) {
             Spacer()
             Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 44)).foregroundStyle(.orange)
-            Text(message).multilineTextAlignment(.center).textSelection(.enabled).frame(maxWidth: 520)
+            // 長い理由でも、下のボタンが押し出されないようにする。
+            ViewThatFits(in: .vertical) {
+                text
+                ScrollView { text }
+            }
+            .frame(maxHeight: 280)
             Button("入力に戻る") { run.back() }.buttonStyle(.borderedProminent).controlSize(.large)
             Spacer()
         }

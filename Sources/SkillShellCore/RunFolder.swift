@@ -51,8 +51,7 @@ public final class RunFolder {
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyy-MM-dd HHmmss"
         downloads = storage.downloads
-        let title = skill.title.components(separatedBy: CharacterSet(charactersIn: "/:\0\n")).joined(separator: "-")
-        let base = "\(format.string(from: now)) \(title.prefix(60))"
+        let base = "\(format.string(from: now)) \(skill.fileTitle.prefix(60))"
         try FileManager.default.createDirectory(
             at: storage.runs, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         root = Self.unused(base, in: storage.runs)
@@ -75,7 +74,8 @@ public final class RunFolder {
         let stem = (name as NSString).deletingPathExtension
         var candidate = folder.appendingPathComponent(name)
         var number = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
+        // 行き先のないリンクも、あるものとして避ける。
+        while (try? FileManager.default.attributesOfItem(atPath: candidate.path)) != nil {
             candidate = folder.appendingPathComponent(ext.isEmpty ? "\(stem) \(number)" : "\(stem) \(number).\(ext)")
             number += 1
         }
@@ -117,7 +117,9 @@ public final class RunFolder {
         try files.createDirectory(at: input, withIntermediateDirectories: true)
         let target = Self.unused(source.lastPathComponent, in: input)
         do {
-            try files.copyItem(at: source, to: target)
+            try files.copyItem(at: source.resolvingSymlinksInPath(), to: target)
+            // 「ロック」された元の印まで写ると、直すことも片づけることもできない。
+            try files.setAttributes([.immutable: false], ofItemAtPath: target.path)
         } catch {
             throw SkillError("「\(source.lastPathComponent)」を読み込めませんでした。ファイルがまだ同じ場所にあるか確かめてください。")
         }
@@ -188,15 +190,7 @@ public final class RunFolder {
         return try outputs().map { source in
             let previous = delivered[source.path]
             let reusable = previous.map { !files.fileExists(atPath: $0.target.path) || Stamp($0.target) == $0.stamp } ?? false
-            var target = downloads.appendingPathComponent(source.lastPathComponent)
-            if let previous, reusable { target = previous.target } else {
-                let name = target.deletingPathExtension().lastPathComponent, ext = target.pathExtension
-                var number = 2
-                while (try? files.attributesOfItem(atPath: target.path)) != nil {
-                    target = downloads.appendingPathComponent(ext.isEmpty ? "\(name) \(number)" : "\(name) \(number).\(ext)")
-                    number += 1
-                }
-            }
+            let target = previous.flatMap { reusable ? $0.target : nil } ?? Self.unused(source.lastPathComponent, in: downloads)
             // 写し終えてから名前を付ける。途中で止まっても、壊れたファイルを見せない。
             let temporary = downloads.appendingPathComponent(".\(UUID().uuidString)")
             defer { try? files.removeItem(at: temporary) }

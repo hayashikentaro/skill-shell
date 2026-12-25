@@ -56,6 +56,7 @@ public struct PermissionPolicy: Sendable {
 
     /// シンボリックリンクや `..` をたどった実際の場所で比べる。まだないファイルは、ある所までさかのぼる。
     static func contains(_ folder: URL, _ path: String) -> Bool {
+        guard !path.hasPrefix("~") else { return false } // ホームの下のこと。
         let base = real(folder.path)
         let target = real(path.hasPrefix("/") ? path : folder.appendingPathComponent(path).path)
         return target == base || target.hasPrefix(base + "/")

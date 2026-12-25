@@ -9,7 +9,7 @@ enum AppBuilder {
 
     static func build(skill: Skill, template: URL, into output: URL) throws -> URL {
         let files = FileManager.default
-        let name = skill.title.components(separatedBy: CharacterSet(charactersIn: "/:\0\n")).joined(separator: "-")
+        let name = skill.fileTitle
         let target = output.appendingPathComponent("\(name).app", isDirectory: true)
         if files.fileExists(atPath: target.path) {
             // 置き換えるのは、同じスキルから作ったものだけ。
@@ -33,7 +33,7 @@ enum AppBuilder {
         try files.createDirectory(at: macOS, withIntermediateDirectories: true)
         try files.createDirectory(at: skills, withIntermediateDirectories: true)
         try files.copyItem(at: template, to: macOS.appendingPathComponent("SkillShell"))
-        try files.copyItem(at: skill.folder, to: skills.appendingPathComponent(skill.id))
+        try SkillCopy.make(of: skill, at: skills.appendingPathComponent(skill.id))
         try icon(symbol: skill.symbol, color: skill.color, to: resources.appendingPathComponent("AppIcon.icns"))
 
         let info: NSDictionary = [

@@ -19,10 +19,14 @@ public enum SessionEvent: Equatable, Sendable {
     case finished(String)
     case interrupted
     case failed(Failure)
+    /// コマンドが終わり、続きを頼めなくなった。
+    case closed
 
     public enum Failure: Equatable, Sendable {
         case signedOut
         case limit(Date?)
+        /// `claude` が古くて、このアプリの頼み方を知らない。
+        case outdated
         case other(String)
     }
 }
@@ -42,6 +46,8 @@ public final class ClaudeSession {
     private var buffer = Data()
     private var errorText = ""
     private var pending: [String: [String: Any]] = [:]
+    /// 使う人に聞くもの。2つ以上が同時に来ることがあるので、先頭から1つずつ出す。
+    private var asking: [String] = []
     private var firstPrompt: String?
     private var resetTime: Date?
     private var limited = false
@@ -113,6 +119,14 @@ public final class ClaudeSession {
     }
 
     public func interrupt() {
+        // まだ頼んでいないなら、頼まずに終わる。
+        if firstPrompt != nil {
+            firstPrompt = nil
+            busy = false
+            onEvent?(.interrupted)
+            return
+        }
+        asking = []
         for id in pending.keys { reply(id, ["behavior": "deny", "message": "使う人が中止しました。"]) }
         write(["type": "control_request", "request_id": UUID().uuidString, "request": ["subtype": "interrupt"]])
     }
@@ -145,6 +159,14 @@ public final class ClaudeSession {
         guard pending.removeValue(forKey: id) != nil else { return }
         write(["type": "control_response",
                "response": ["subtype": "success", "request_id": id, "response": response]])
+        drop(id)
+    }
+
+    /// 答えが出たものを列から外し、待っているものがあれば次を聞く。
+    private func drop(_ id: String) {
+        let first = asking.first == id
+        asking.removeAll { $0 == id }
+        if first, let next = asking.first { ask(next) }
     }
 
     private func write(_ message: [String: Any]) {
@@ -164,17 +186,24 @@ public final class ClaudeSession {
     }
 
     private func ended() {
-        guard !stopped, busy else { return }
-        busy = false
-        let detail = errorText.trimmingCharacters(in: .whitespacesAndNewlines)
-        onEvent?(.failed(signedOut ? .signedOut : .other(detail.isEmpty ? "途中で終了しました。" : detail)))
+        guard !stopped else { return }
+        if busy {
+            busy = false
+            let detail = errorText.trimmingCharacters(in: .whitespacesAndNewlines)
+            onEvent?(.failed(signedOut ? .signedOut : detail.contains("unknown option") ? .outdated
+                : .other(detail.isEmpty ? "途中で終了しました。" : detail)))
+        }
+        onEvent?(.closed)
     }
 
     private func handle(_ message: [String: Any]) {
         switch message["type"] as? String {
         case "control_response": started(message["response"] as? [String: Any] ?? [:])
         case "control_request": requested(message)
-        case "control_cancel_request": (message["request_id"] as? String).map { _ = pending.removeValue(forKey: $0) }
+        case "control_cancel_request":
+            guard let id = message["request_id"] as? String else { return }
+            pending[id] = nil
+            drop(id)
         case "stream_event": streamed(message["event"] as? [String: Any] ?? [:])
         case "assistant": spoke(message)
         case "rate_limit_event":
@@ -210,16 +239,27 @@ public final class ClaudeSession {
         pending[id] = request
         let input = request["input"] as? [String: Any] ?? [:]
         if tool == "AskUserQuestion" {
-            let questions = Self.questions(input)
-            if questions.isEmpty { deny(id) } else { onEvent?(.question(id: id, questions)) }
-            return
+            if Self.questions(input).isEmpty { return deny(id) }
+        } else {
+            switch policy.decide(tool: tool, input: input) {
+            case .allow: return allow(id, remember: nil)
+            case .deny(let reason): return reply(id, ["behavior": "deny", "message": reason])
+            case .ask: break
+            }
         }
-        switch policy.decide(tool: tool, input: input) {
-        case .allow: allow(id, remember: nil)
-        case .deny(let reason): reply(id, ["behavior": "deny", "message": reason])
-        case .ask(let title, let detail, let remember):
-            onEvent?(.permission(id: id, title: title, detail: detail, remember: remember))
+        asking.append(id)
+        if asking.count == 1 { ask(id) }
+    }
+
+    private func ask(_ id: String) {
+        let input = pending[id]?["input"] as? [String: Any] ?? [:]
+        let tool = pending[id]?["tool_name"] as? String ?? ""
+        if tool == "AskUserQuestion" { onEvent?(.question(id: id, Self.questions(input))); return }
+        // 前の答えで、もう許可されていることがある。
+        guard case .ask(let title, let detail, let remember) = policy.decide(tool: tool, input: input) else {
+            return allow(id, remember: nil)
         }
+        onEvent?(.permission(id: id, title: title, detail: detail, remember: remember))
     }
 
     static func questions(_ input: [String: Any]) -> [Question] {

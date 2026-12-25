@@ -39,7 +39,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="$(SkillFolder)/**/*" Exclude="$(SkillFolder)/**/.DS_Store"
+    <!-- WithCulture：「用語.ja.md」のような名前を、言語別の部品とみなして外させない。 -->
+    <EmbeddedResource Include="$(SkillFolder)/**/*" Exclude="$(SkillFolder)/**/.DS_Store" WithCulture="false"
                       LogicalName="skill/$([System.IO.Path]::GetFileName('$(SkillFolder)'))/$([System.String]::Copy('%(RecursiveDir)').Replace('\','/'))%(Filename)%(Extension)" />
     <EmbeddedResource Include="$(SkillPicture)" Condition="'$(SkillPicture)' != ''" LogicalName="icon.png" />
     <InternalsVisibleTo Include="SkillShell.Tests" />

@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -57,7 +58,7 @@ public class ScreenTests : TemporaryFolder
                        {"id":"tone","type":"choice","label":"書き方","options":["ふつう","ていねい"]},{"id":"save","type":"toggle","label":"ファイルにも保存する","default":true}]}
             """);
         var run = new RunModel(skill, Storage, Home, Post);
-        var model = new AppModel(run, Storage, () => new Setup(skill, Storage, Home, Post, ""));
+        var model = new AppModel(run, () => new Setup(skill, Storage, Home, Post, ""));
         var window = new MainWindow(model);
         window.Show();
         await model.Check();
@@ -102,10 +103,46 @@ public class ScreenTests : TemporaryFolder
     }
 
     [AvaloniaFact]
+    public async Task FailuresLeaveAWayForward()
+    {
+        File.WriteAllText(Path.Combine(Home, "signed"), "");
+        async Task<(MainWindow, RunModel)> Open(string steps)
+        {
+            var run = Model(MakeSkill(), Ready + steps);
+            var model = new AppModel(run, () => new Setup(run.Skill, Storage, Home, Post, ""));
+            var window = new MainWindow(model);
+            window.Show();
+            await model.Check();
+            run.Set("request", "お願い");
+            run.Start();
+            return (window, run);
+        }
+        var (window, run) = await Open(string.Concat(Enumerable.Repeat("err 長い理由です\n", 60)) + "exit 3");
+        await Until(run, phase => phase is Phase.Failed);
+        var back = Find<Button>(window, "入力に戻る");
+        Assert.True(back.TranslatePoint(default, window)!.Value.Y < window.Height - 60, "長い理由でも、ボタンが画面に収まる");
+        Shoot(window, "9-失敗");
+        window.Close();
+
+        (window, run) = await Open("""say {"type":"result","is_error":false,"result":"一回目"}""" + "\nnext\nerr だめでした\nexit 3");
+        await Until(run, phase => phase is Phase.Done);
+        Press(window, "もう少し短く");
+        await Until(() => run.Phase is Phase.Done && !run.CanFollowUp, () => run.Phase);
+        var shown = Shown(window);
+        Assert.Contains("直せませんでした", shown);
+        Assert.Contains("一回目", shown);
+        Assert.Contains("続けて直すことは、もうできません。", shown);
+        Shoot(window, "10-直しの失敗");
+        Press(window, "入力に戻る");
+        Assert.IsType<Phase.Form>(run.Phase);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public async Task ClosingWhileWorkingAsksFirst()
     {
         var run = Model(MakeSkill(), Ready + "sleep");
-        var model = new AppModel(run, Storage, () => new Setup(run.Skill, Storage, Home, Post, ""));
+        var model = new AppModel(run, () => new Setup(run.Skill, Storage, Home, Post, ""));
         File.WriteAllText(Path.Combine(Home, "signed"), "");
         var window = new MainWindow(model);
         window.Show();

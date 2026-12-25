@@ -24,6 +24,9 @@ extension Skill {
     /// アプリの中で、スキルを入れておく場所の名前。
     public static let resourceName = "Skill"
 
+    /// ファイルやフォルダの名前に使える形の題名。
+    public var fileTitle: String { title.components(separatedBy: CharacterSet(charactersIn: "/:\0\n")).joined(separator: "-") }
+
     /// 日本語のフォルダ名でも使えるように、フォルダ名から決まった英数字を作る。
     /// 同じフォルダ名なら同じアプリの更新として扱われ、保存場所も引き継ぐ。
     public var appID: String {

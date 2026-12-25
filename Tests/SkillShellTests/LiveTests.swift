@@ -158,13 +158,19 @@ final class LiveTests: TemporaryFolderTestCase {
     }
 
     func testWebAsksPerSite() async throws {
-        let run = RunModel(skill: try skill("web", body: "WebFetchで https://example.com を開き、ページの見出しだけを英語のまま返す。",
-                                            app: #"{"model":"haiku","fields":[],"uses":["web"]}"#), storage: storage)
+        let run = RunModel(skill: try skill("web", body: """
+            1回の返答の中で、WebFetchを同時に2つ呼び、https://example.com と https://www.iana.org を開く。
+            そのあと、example.com の見出しだけを英語のまま返す。www.iana.org は、開けなくても触れない。
+            """, app: #"{"model":"haiku","fields":[],"uses":["web"]}"#), storage: storage)
         run.start()
-        await wait(run, seconds: 40) { if case .permission = $0 { return true } else { return $0 == .done } }
-        guard case .permission(let id, _, _, let host) = run.phase else { return XCTFail("確認が出ない：\(run.result)") }
-        XCTAssertEqual(host, "example.com")
-        run.permit(id, remember: host)
+        var hosts = Set<String>()
+        for _ in 1...2 {
+            await wait(run, seconds: 40) { if case .permission = $0 { return true } else { return $0 == .done } }
+            guard case .permission(let id, _, _, let host?) = run.phase else { return XCTFail("確認が出ない：\(run.result)") }
+            hosts.insert(host)
+            if host == "example.com" { run.permit(id, remember: host) } else { run.refuse(id) }
+        }
+        XCTAssertEqual(hosts, ["example.com", "www.iana.org"])
         await finish(run)
         XCTAssertTrue(run.result.contains("Example Domain"))
     }

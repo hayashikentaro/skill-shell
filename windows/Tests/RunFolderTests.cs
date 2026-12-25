@@ -155,6 +155,7 @@ public class RunFolderTests : TemporaryFolder
         Assert.Null(RunFolder.Reject(text, Files(), none));
         Assert.Contains("pdf", RunFolder.Reject(text, Files("pdf"), none));
         Assert.Contains("フォルダ", RunFolder.Reject(Folder, Files(), none));
+        Assert.Contains("ショートカット", RunFolder.Reject(Write("a.lnk", ""), Files("pdf"), commands));
     }
 
     [Fact]
@@ -177,6 +178,7 @@ public class RunFolderTests : TemporaryFolder
         Assert.False(Decide("Write", skills + "/x.md"));
         Assert.True(Decide("Read", skills + "/x.md"));
         Assert.False(Decide("Read", At("secret/s.txt")));
+        Assert.False(Decide("Write", "~/s.txt"));
         if (OperatingSystem.IsWindows()) Assert.False(Decide("Read", @"\\server\share\s.txt"));
     }
 

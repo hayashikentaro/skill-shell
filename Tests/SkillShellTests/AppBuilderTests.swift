@@ -24,6 +24,20 @@ final class AppBuilderTests: TemporaryFolderTestCase {
         XCTAssertNotNil(NSImage(contentsOf: mail.appendingPathComponent("Contents/Resources/AppIcon.icns")))
     }
 
+    func testPrivateFilesStayOutAndLinksBecomeFiles() throws {
+        try write("shared/guide.md", "共通の資料")
+        for name in [".env", ".git/config", "tool/__pycache__/a.pyc", "tool/.python-version", "tool/run.sh"] { try write("skills/demo/\(name)", "x") }
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.appendingPathComponent("skills/demo/tool/run.sh").path)
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("skills/demo/references"),
+                                                   withDestinationURL: folder.appendingPathComponent("shared"))
+        let app = try AppBuilder.build(skill: skill(app: #"{"title":"道具"}"#), template: template, into: folder)
+        let inside = app.appendingPathComponent("Contents/Resources/Skill/demo")
+        XCTAssertEqual(Set(FileManager.default.enumerator(atPath: inside.path)!.compactMap { $0 as? String }),
+                       ["SKILL.md", "app.json", "references", "references/guide.md", "tool", "tool/.python-version", "tool/run.sh"])
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: inside.appendingPathComponent("tool/run.sh").path))
+        XCTAssertFalse(FileManager.default.isExecutableFile(atPath: inside.appendingPathComponent("SKILL.md").path))
+    }
+
     func testRebuildUpdatesInPlace() throws {
         for version in ["1.0", "1.1"] {
             let app = try AppBuilder.build(skill: skill(app: #"{"title":"道具","version":"\#(version)"}"#), template: template, into: folder)

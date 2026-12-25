@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Controls;
@@ -45,6 +46,8 @@ public sealed partial class MainWindow : Window
         Content = page;
         model.Changed += Redraw;
         model.OnMoved = Close;
+        model.OnPrepared = () => { Activate(); Flash(); };
+        Run.OnAttention = Flash;
         Run.Changed += Redraw;
         clock.Tick += (_, _) => refresh?.Invoke();
         clock.Start();
@@ -109,9 +112,19 @@ public sealed partial class MainWindow : Window
         Close();
     }
 
+    /// ほかの画面を見ている人に、タスクバーを光らせて知らせる。開くまで続く。
+    void Flash()
+    {
+        if (!OperatingSystem.IsWindows() || IsActive || TryGetPlatformHandle() is not { } handle) return;
+        FlashWindowEx(new FlashInfo((uint)Marshal.SizeOf<FlashInfo>(), handle.Handle, 14, uint.MaxValue, 0));
+    }
+
+    readonly record struct FlashInfo(uint Size, nint Window, uint Flags, uint Count, uint Timeout);
+    [DllImport("user32")] static extern int FlashWindowEx(in FlashInfo info);
+
     void Redraw()
     {
-        object key = model.Gate is Gate.Ready ? Run.Phase is Phase.Running ? "running" : Run.Phase : model.Gate is Gate.Preparing preparing ? preparing.Need : model.Gate;
+        object key = model.Gate is Gate.Ready ? Run.Phase is Phase.Running ? "running" : Run.Phase is Phase.Done ? (Run.CanFollowUp, Run.Notice) : Run.Phase : model.Gate is Gate.Preparing preparing ? preparing.Need : model.Gate;
         if (!key.Equals(shown))
         {
             shown = key;
@@ -416,13 +429,15 @@ public sealed partial class MainWindow : Window
         Row(12, Primary("許可しない", () => Run.Refuse(asking.Id)), Plain(asking.Remember == null ? "今回だけ許可" : "許可", () => Run.Permit(asking.Id, asking.Remember))));
 
     Control FailedPage(string reason) => Middle(
-        new SelectableTextBlock { Text = reason, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center }, Primary("入力に戻る", Run.Back));
+        new ScrollViewer { MaxHeight = 280, Content = new SelectableTextBlock { Text = reason, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center } },
+        Primary("入力に戻る", Run.Back));
 
     // MARK: 結果
 
     Control ResultPage()
     {
         var column = new StackPanel { Spacing = 18 };
+        if (Run.Notice != null) column.Children.Add(new SelectableTextBlock { Text = Run.Notice, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DarkOrange });
         if (Run.Files.Count > 0)
         {
             var place = Faint(Run.Delivered ? "「ダウンロード」に入っています" : "「ダウンロード」に入れられませんでした。「保存…」を押してください");
@@ -431,7 +446,13 @@ public sealed partial class MainWindow : Window
             foreach (var file in Run.Files)
             {
                 var acts = Row(8, Plain("開く", () => Open(file)));
-                if (!Run.Delivered) acts.Children.Add(Primary("保存…", () => _ = Save(file)));
+                if (!Run.Delivered)
+                {
+                    var problem = Words("");
+                    (problem.Foreground, problem.VerticalAlignment) = (Brushes.DarkOrange, VerticalAlignment.Center);
+                    acts.Children.Insert(0, problem);
+                    acts.Children.Add(Primary("保存…", async () => problem.Text = await Save(file) ? "" : "保存できませんでした"));
+                }
                 column.Children.Add(Card(Ends(Bold(Path.GetFileName(file), 15), acts)));
             }
         }
@@ -441,12 +462,21 @@ public sealed partial class MainWindow : Window
             Button copy = null!;
             copy = Plain("コピー", async () =>
             {
-                if (Clipboard != null) await Clipboard.SetTextAsync(Run.Result);
-                copy.Content = "コピーしました";
+                try
+                {
+                    if (Clipboard != null) await Clipboard.SetTextAsync(Run.Result);
+                    copy.Content = "コピーしました";
+                }
+                catch (Exception) { copy.Content = "コピーできませんでした"; } // ほかのアプリが使っている間は、写せない。
                 await Task.Delay(1500);
                 copy.Content = "コピー";
             });
             column.Children.Add(copy);
+        }
+        if (!Run.CanFollowUp)
+        {
+            var again = Row(8, Plain("入力に戻る", Run.Back), Plain("新しく始める", Run.Reset));
+            return Split(column, Ends(Faint("続けて直すことは、もうできません。"), again));
         }
         var request = new TextBox { PlaceholderText = "ほかに直したいところを書く", Padding = new Thickness(10, 8) };
         var fix = Plain("直す", () => Run.FollowUp(request.Text ?? ""));
@@ -464,7 +494,7 @@ public sealed partial class MainWindow : Window
         return Split(column, new StackPanel { Spacing = 10, Children = { quick, new DockPanel { Children = { ends, request } } } });
     }
 
-    static void Open(string file) => Launch(new ProcessStartInfo(file) { UseShellExecute = true });
+    static void Open(string file) => Launch(new ProcessStartInfo(file) { UseShellExecute = true, ErrorDialog = true });
 
     static void Reveal(string file) => Launch(OperatingSystem.IsWindows()
         ? new ProcessStartInfo("explorer.exe", $"/select,\"{file}\"") : new ProcessStartInfo("open", ["-R", file]));
@@ -474,11 +504,13 @@ public sealed partial class MainWindow : Window
         try { Process.Start(info)?.Dispose(); } catch (System.ComponentModel.Win32Exception) { }
     }
 
-    async Task Save(string file)
+    async Task<bool> Save(string file)
     {
         var target = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions { SuggestedFileName = Path.GetFileName(file) });
         // 置き換えるかどうかは、保存画面で確認済み。
-        if (target?.TryGetLocalPath() is { } path) File.Copy(file, path, overwrite: true);
+        try { if (target?.TryGetLocalPath() is { } path) await Task.Run(() => File.Copy(file, path, overwrite: true)); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+        return true;
     }
 
     /// 見出し・箇条書き・太字だけを整える、軽い表示。

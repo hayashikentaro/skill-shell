@@ -23,6 +23,19 @@ final class RunFolderTests: TemporaryFolderTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: second.path))
     }
 
+    func testLockedFileIsReadAndCleanedUp() throws {
+        let original = folder.appendingPathComponent("古い.txt")
+        try XCTUnwrap("古い形式".data(using: .shiftJIS)).write(to: original)
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: original.path)
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: original.path) }
+        let run = try RunFolder(skill: try skill(), storage: storage)
+        _ = try run.prompt(fields: Skill.defaultFields, values: ["files": .files([original])])
+        XCTAssertEqual(try String(contentsOf: run.work.appendingPathComponent("入力/古い.txt"), encoding: .utf8), "古い形式")
+        run.cleanUp()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: run.root.path))
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: original.path)[.immutable] as? Bool, true)
+    }
+
     func testDeliveryNeverOverwritesTheUsersFiles() throws {
         let run = try RunFolder(skill: try skill(), storage: storage)
         let made = run.work.appendingPathComponent("完成.txt")
@@ -136,6 +149,7 @@ final class RunFolderTests: TemporaryFolderTestCase {
         XCTAssertFalse(decide("Write", skills.path + "/x.md"))
         XCTAssertTrue(decide("Read", skills.path + "/x.md"))
         XCTAssertFalse(decide("Read", folder.path + "/secret/s.txt"))
+        XCTAssertFalse(decide("Write", "~/s.txt"))
     }
 
     func testPolicyAsksOnlyForDeclaredTools() {

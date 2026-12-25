@@ -35,6 +35,7 @@ final class SkillTests: TemporaryFolderTestCase {
         XCTAssertTrue(message(#"{"fields":[{"id":"a","type":"slider","label":"x"}]}"#).contains("1番目"))
         XCTAssertTrue(message(#"{"fields":[{"id":"a","type":"choice","label":"x"}]}"#).contains("options"))
         XCTAssertTrue(message(#"{"fields":[{"id":"a","type":"line","label":"x"},{"id":"a","type":"line","label":"y"}]}"#).contains("重複"))
+        XCTAssertTrue(message(#"{"fields":[{"id":"work","type":"files","label":"x"}]}"#).contains("work"), "元のファイルを {work} で渡してしまう")
         XCTAssertTrue(message(#"{"uses":["everything"]}"#).contains("uses"))
         XCTAssertTrue(message(#"{"version":"新版"}"#).contains("version"))
         XCTAssertTrue(message(#"{"color":"rainbow"}"#).contains("rainbow"))
