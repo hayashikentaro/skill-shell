@@ -12,12 +12,14 @@ string At(string file) => Path.Combine(home, file);
 
 if (args is ["auth", var act, ..])
 {
-    if (act == "status") output.WriteLine(File.Exists(At("signed")) ? """{"loggedIn":true}""" : """{"loggedIn":false}""");
+    // ログインは、本物と同じく設定の場所に残る。
+    var signed = Path.Combine(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") ?? home, "signed");
+    if (act == "status") output.WriteLine(File.Exists(signed) ? """{"loggedIn":true}""" : """{"loggedIn":false}""");
     else
     {
         File.AppendAllText(At("order"), "login\n");
         if (File.Exists(At("wait"))) Thread.Sleep(30_000);
-        if (!File.Exists(At("refuse"))) File.WriteAllText(At("signed"), "");
+        if (!File.Exists(At("refuse"))) File.WriteAllText(signed, "");
     }
     return 0;
 }

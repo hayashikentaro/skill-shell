@@ -9,9 +9,17 @@ public enum ClaudeCommand {
         case broken(String)
     }
 
-    /// 画面から起動したアプリにはシェルのPATHが渡らないため、入る場所を直接見る。
+    /// アプリが自分で `claude` を入れる場所。設定とログインもここに分け、本人がふだん使う `claude` には触らない。
+    /// 大きいので、このひな形から作ったアプリどうしでは共有する。
+    public static func place(home: URL) -> URL {
+        home.appendingPathComponent("Library/Application Support/SkillShell/claude")
+    }
+
+    static func own(home: URL) -> URL { place(home: home).appendingPathComponent(".local/bin/claude") }
+
+    /// 自分で入れたものがあれば、それを使う。画面から起動したアプリにはシェルのPATHが渡らないため、入る場所を直接見る。
     public static func locate(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL? {
-        [home.appendingPathComponent(".local/bin/claude").path, "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
+        [own(home: home).path, home.appendingPathComponent(".local/bin/claude").path, "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
             .first(where: FileManager.default.isExecutableFile(atPath:)).map(URL.init(fileURLWithPath:))
     }
 
@@ -25,6 +33,11 @@ public enum ClaudeCommand {
         result["LANG"] = "ja_JP.UTF-8"
         result["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
         result["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
+        let folder = URL(fileURLWithPath: home)
+        if FileManager.default.isExecutableFile(atPath: own(home: folder).path) {
+            result["CLAUDE_CONFIG_DIR"] = place(home: folder).appendingPathComponent(".claude").path
+            result["DISABLE_AUTOUPDATER"] = "1" // 自動更新は、本人の `claude` のほうを入れ替えてしまう。
+        }
         return result
     }
 

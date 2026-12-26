@@ -13,10 +13,10 @@ public class SetupTests : TemporaryFolder
         PlaceFake("demo-tool", "", At("道具"));
     }
 
-    /// 公式の代わりに、偽の `claude` を置く。ログインすると、次からログイン済みになる。
+    /// 公式の代わりに、偽の `claude` を置く。本物と同じく、同じ版があると入れ直さない。ログインすると、次からログイン済みになる。
     string Installer => OperatingSystem.IsWindows()
-        ? $"New-Item -ItemType Directory -Force '{Bin}' | Out-Null; Copy-Item '{At("公式")}\\*' '{Bin}'; Add-Content \"$env:USERPROFILE\\order\" claude"
-        : $"mkdir -p \"$HOME/.local/bin\" && cp '{At("公式")}'/* \"$HOME/.local/bin/\" && echo claude >> \"$HOME/order\"";
+        ? $"Add-Content '{Switch("order")}' claude; $bin = \"$env:USERPROFILE\\.local\\bin\"; New-Item -ItemType Directory -Force $bin, \"$env:USERPROFILE\\.claude\" | Out-Null; if (-not (Test-Path \"$bin\\claude.exe\")) {{ Copy-Item '{At("公式")}\\*' $bin }}"
+        : $"echo claude >> '{Switch("order")}'; mkdir -p \"$HOME/.local/bin\" \"$HOME/.claude\"; [ -e \"$HOME/.local/bin/claude\" ] || cp '{At("公式")}'/* \"$HOME/.local/bin/\"";
 
     AppModel Make(string app = App, string? installer = null)
     {
@@ -25,12 +25,13 @@ public class SetupTests : TemporaryFolder
             echo "1/1 部品を入れています…"
             [ -e "$HOME/offline" ] && echo "1/1 案内…" && echo "入れられませんでした：つながりません。" && exit 1
             echo tools >> "$HOME/order"
-            cp '{At("道具")}'/* "$HOME/.local/bin/"
+            mkdir -p "$HOME/.local/bin" && cp '{At("道具")}'/* "$HOME/.local/bin/"
             """);
         Write("skills/s/install.ps1", [.. System.Text.Encoding.UTF8.GetPreamble(), .. System.Text.Encoding.UTF8.GetBytes($$"""
             Write-Output "1/1 部品を入れています…"
             if (Test-Path "$env:USERPROFILE\offline") { Write-Output "1/1 案内…"; Write-Output "入れられませんでした：つながりません。"; exit 1 }
             Add-Content "$env:USERPROFILE\order" tools
+            New-Item -ItemType Directory -Force "$env:USERPROFILE\.local\bin" | Out-Null
             Copy-Item '{{At("道具")}}\*' "$env:USERPROFILE\.local\bin"
             """)]);
         var skill = MakeSkill("s", app);
@@ -88,7 +89,7 @@ public class SetupTests : TemporaryFolder
         Assert.IsType<Gate.Ready>(model.Gate);
         Assert.Equal(["claude", "tools", "login", "login"], Order);
 
-        Remove(Path.Combine(Home, ".local"));
+        Remove(ClaudeCommand.Place(Home));
         var broken = Make("{}", "Write-Output 'curl: (6) Could not resolve host'; exit 6");
         await broken.Prepare();
         var reason = Assert.IsType<Gate.Failed>(broken.Gate).Reason;
@@ -100,8 +101,8 @@ public class SetupTests : TemporaryFolder
     public async Task StoppingEndsTheWholeInstall()
     {
         var command = OperatingSystem.IsWindows()
-            ? "$p = Start-Process powershell.exe -PassThru -NoNewWindow -ArgumentList '-NoProfile','-Command','Start-Sleep 30'; [IO.File]::WriteAllText(\"$env:USERPROFILE\\pid\", \"$($p.Id)`n\"); Wait-Process $p.Id"
-            : "sleep 30 & echo $! > \"$HOME/pid\"; wait";
+            ? "$p = Start-Process powershell.exe -PassThru -NoNewWindow -ArgumentList '-NoProfile','-Command','Start-Sleep 30'; [IO.File]::WriteAllText('" + Switch("pid") + "', \"$($p.Id)`n\"); Wait-Process $p.Id"
+            : $"sleep 30 & echo $! > '{Switch("pid")}'; wait";
         var model = Make("{}", command);
         _ = model.Prepare();
         var pid = await Pid();
@@ -144,18 +145,63 @@ public class SetupTests : TemporaryFolder
         await Wait(model, gate => gate is Gate.Needed);
     }
 
-    [AvaloniaFact]
-    public async Task BrokenClaudeIsReplaced()
+    /// 途中で切れたファイル。
+    static void Break(string file)
     {
-        // 途中で切れたファイル。
-        var claude = Write("山田 太郎/.local/bin/claude" + Exe, "MZ");
-        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(claude, (UnixFileMode)0b111_101_101);
+        File.Delete(file);
+        File.WriteAllText(file, "MZ");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, (UnixFileMode)0b111_101_101);
+    }
+
+    /// ふだん使っている人の `claude` は、壊れていても古くても、入れ替えない。
+    [AvaloniaFact]
+    public async Task UnusableClaudeIsLeftAloneAndOwnOneIsAdded()
+    {
+        var usual = Path.Combine(Bin, "claude" + Exe);
+        Directory.CreateDirectory(Bin);
+        Break(usual);
+        File.WriteAllText(Switch("signed"), "");
         var model = Make("{}");
         await model.Check();
-        Assert.IsType<Gate.Failed>(model.Gate);
+        Assert.Equal([Need.Claude, Need.Login], Assert.IsType<Gate.Needed>(model.Gate).Needs);
         await model.Prepare();
-        Assert.Equal([Need.Login], Assert.IsType<Gate.Needed>(model.Gate).Needs);
-        Assert.Equal(["claude"], Order);
+        Assert.IsType<Gate.Ready>(model.Gate);
+        Assert.Equal(["claude", "login"], Order); // ログインも、本人のものとは分ける。
+        Assert.Equal("MZ", File.ReadAllText(usual));
+        Assert.Equal(ClaudeCommand.Own(Home), ClaudeCommand.Locate(Home));
+        var environment = ClaudeCommand.CleanEnvironment(Home);
+        Assert.Equal(Path.Combine(ClaudeCommand.Place(Home), ".claude"), environment["CLAUDE_CONFIG_DIR"]);
+        Assert.Equal("1", environment["DISABLE_AUTOUPDATER"]);
+
+        // 専用のほうが壊れたら、そちらだけを入れ直す。ログインはやり直さない。
+        Break(ClaudeCommand.Own(Home));
+        await model.Check();
+        Assert.IsType<Gate.Needed>(model.Gate);
+        await model.Prepare();
+        Assert.IsType<Gate.Ready>(model.Gate);
+        Assert.Equal(["claude", "login", "claude"], Order);
+    }
+
+    /// 状態は答えるのに、動かすと古すぎるとわかることがある。
+    [AvaloniaFact]
+    public async Task OutdatedClaudeIsLeftAloneAndOwnOneIsAdded()
+    {
+        PlaceFake("claude", "");
+        File.WriteAllText(Switch("signed"), "");
+        var usual = Path.Combine(Bin, "claude" + Exe);
+        var before = File.ReadAllBytes(usual);
+        var model = Make("{}");
+        await model.Check();
+        Assert.IsType<Gate.Ready>(model.Gate);
+        Assert.Equal(usual, ClaudeCommand.Locate(Home)); // 使えるなら、ふだんのものを使う。
+        await model.Check(Need.Claude);
+        Assert.Equal([Need.Claude, Need.Login], Assert.IsType<Gate.Needed>(model.Gate).Needs);
+        await model.Prepare();
+        Assert.IsType<Gate.Ready>(model.Gate);
+        Assert.Equal(["claude", "login"], Order);
+        Assert.Equal(before, File.ReadAllBytes(usual));
+        await model.Check();
+        Assert.IsType<Gate.Ready>(model.Gate);
     }
 
     [AvaloniaFact]

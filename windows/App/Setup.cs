@@ -7,7 +7,7 @@ public enum Need
 {
     /// アプリ自身を決まった場所に置き、スタートメニューとデスクトップに出す。
     App,
-    /// 公式の `claude` を入れる。
+    /// 公式の `claude` を、アプリ専用の場所に入れる。
     Claude,
     /// スキルが使う道具を、スキルに付いている install.ps1 で入れる。
     Tools,
@@ -26,10 +26,11 @@ public sealed class Setup(Skill skill, Storage storage, string home, Action<Acti
         """;
 
     readonly IReadOnlyList<string> folders = StepRunner.Folders(home);
-    readonly Dictionary<string, string> environment = ClaudeCommand.CleanEnvironment(home);
     StepRunner? runner;
     Process? login;
-    bool stopped;
+    bool stopped, installed;
+
+    Dictionary<string, string> CleanEnvironment => ClaudeCommand.CleanEnvironment(home);
 
     /// 決まった場所に入れて、そちらを開き直した。こちらは閉じてよい。
     public bool Moved { get; private set; }
@@ -44,15 +45,15 @@ public sealed class Setup(Skill skill, Storage storage, string home, Action<Acti
     /// 道具はあるが、アプリのほうが新しい。
     public bool ToolsAreOld => Script != null && !ToolsAreMissing && (!File.Exists(Mark) || File.ReadAllText(Mark) != skill.Version);
 
-    /// 足りないもの。順番どおりに用意する。
-    public async Task<(List<Need> Needs, string? Problem)> Needs()
+    /// 足りないもの。順番どおりに用意する。`outdated` は、今ある `claude` が古くて使えないとわかっているとき。
+    public async Task<List<Need>> Needs(bool outdated = false)
     {
         List<Need> needs = place?.IsMissing == true ? [Need.App] : [];
-        var status = await ClaudeCommand.Check(home, environment);
-        if (status == ClaudeStatus.Missing) needs.Add(Need.Claude);
+        var status = outdated ? ClaudeStatus.Missing : await ClaudeCommand.Check(home, CleanEnvironment);
+        if (status is ClaudeStatus.Missing or ClaudeStatus.Broken) needs.Add(Need.Claude);
         if (ToolsAreMissing) needs.Add(Need.Tools);
-        if (status is ClaudeStatus.Missing or ClaudeStatus.SignedOut) needs.Add(Need.Login);
-        return (needs, status == ClaudeStatus.Broken ? "Claudeの状態を確かめられませんでした。もう一度試しても直らないときは、PCを再起動してください。" : null);
+        if (status != ClaudeStatus.Ready) needs.Add(Need.Login);
+        return needs;
     }
 
     /// `null` は成功。失敗したときは、画面に出す理由。
@@ -78,13 +79,25 @@ public sealed class Setup(Skill skill, Storage storage, string home, Action<Acti
 
     async Task<string?> InstallClaude()
     {
-        await Shell(installer ?? Official);
-        return ClaudeCommand.Locate(home) != null ? null : "必要なものを取得できませんでした。インターネットの接続を確かめて、もう一度試してください。";
+        var place = ClaudeCommand.Place(home);
+        // 公式のスクリプトは、同じ版があると、壊れていても入れ直さない。設定とログインは残す。
+        try { if (Directory.Exists(Path.Combine(place, ".local"))) Directory.Delete(Path.Combine(place, ".local"), true); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { } // ほかのアプリが使っている。
+        Directory.CreateDirectory(place);
+        // 公式のスクリプトは、ホームの下に入れる。ホームを専用の場所に見せて、本人の `claude` を入れ替えさせない。
+        var inside = ClaudeCommand.CleanEnvironment(place);
+        inside["CLAUDE_CONFIG_DIR"] = Path.Combine(place, ".claude");
+        runner = new StepRunner([], inside, post);
+        var command = installer ?? Official;
+        if (OperatingSystem.IsWindows()) await runner.Start("powershell.exe", StepRunner.PowerShell(command), place);
+        else await runner.Start("/bin/bash", ["-c", command], place);
+        installed = File.Exists(ClaudeCommand.Own(home));
+        return installed ? null : "必要なものを取得できませんでした。インターネットの接続を確かめて、もう一度試してください。";
     }
 
     async Task<string?> InstallTools(Action<string> onLine)
     {
-        runner = new StepRunner([], environment, post) { OnLine = line => { if (!stopped) onLine(line); } };
+        runner = new StepRunner([], CleanEnvironment, post) { OnLine = line => { if (!stopped) onLine(line); } };
         var failure = OperatingSystem.IsWindows() ? await runner.Start(Script!, [], home) : await runner.Start("/bin/bash", [Script!], home);
         // 理由は、最後の行に書かれている。
         if (failure != null) return failure.Split('\n')[^1];
@@ -93,17 +106,14 @@ public sealed class Setup(Skill skill, Storage storage, string home, Action<Acti
         return null;
     }
 
-    async Task Shell(string command)
-    {
-        runner = new StepRunner([], environment, post);
-        if (OperatingSystem.IsWindows()) await runner.Start("powershell.exe", StepRunner.PowerShell(command), home);
-        else await runner.Start("/bin/bash", ["-c", command], home);
-    }
-
     /// 公式のログインを動かし、終わるのを待つ。表示や確認コードは読まない。
     async Task<string?> SignIn()
     {
         const string failed = "ログインを確かめられませんでした。もう一度試して、開いたページで「承認」を押してください。";
+        var environment = CleanEnvironment;
+        // 専用の `claude` を入れ直したときは、前のログインが残っていることがある。
+        if (installed && await ClaudeCommand.Check(home, environment) == ClaudeStatus.Ready) return null;
+        if (stopped) return "";
         if (ClaudeCommand.Locate(home) is not { } claude) return failed;
         login = ClaudeCommand.Prepare(claude, ["auth", "login"], home, environment);
         try { login.Start(); } catch (System.ComponentModel.Win32Exception) { return failed; }

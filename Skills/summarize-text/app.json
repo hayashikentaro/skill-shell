@@ -4,7 +4,7 @@
   "symbol": "text.append",
   "color": "purple",
   "button": "要約する",
-  "version": "1.2",
+  "version": "1.3",
   "fields": [
     { "id": "text", "type": "text", "label": "文章", "placeholder": "ここに文章を貼り付けてください", "required": true }
   ],

@@ -35,6 +35,18 @@ public class LiveTests : TemporaryFolder
     public async Task OfficialInstallerAndLoginInEmptyHome()
     {
         Only("SKILLSHELL_INSTALL");
+        // 壊れた `claude` を持つ人のつもりで、ふだんの場所が変わらないことを見る。
+        var usual = Path.Combine(ClaudeCommand.Home, ".local", "bin", "claude" + Exe);
+        Assert.SkipWhen(File.Exists(usual), "本物の claude が入っているPCでは、動かさない。");
+        Directory.CreateDirectory(Path.GetDirectoryName(usual)!);
+        File.WriteAllText(usual, "MZ");
+        string[] Usual() =>
+        [
+            Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.User) ?? "", File.ReadAllText(usual),
+            .. Directory.GetFileSystemEntries(ClaudeCommand.Home).Where(path => Path.GetFileName(path).StartsWith('.')).Order(),
+            .. Directory.GetFileSystemEntries(Path.Combine(ClaudeCommand.Home, ".local"), "*", SearchOption.AllDirectories).Order(),
+        ];
+        var before = Usual();
         var skill = new Skill(Path.Combine(Repo, "Skills", "polite-mail"));
         var run = new RunModel(skill, Storage, ClaudeCommand.Home, Post);
         var model = new AppModel(run, () => new Setup(skill, Storage, ClaudeCommand.Home, Post));
@@ -56,5 +68,7 @@ public class LiveTests : TemporaryFolder
         run.Start();
         await Until(() => asked || run.Phase is Phase.Failed or Phase.Done, () => $"{run.Phase} {run.Activity}", 90);
         Assert.True(asked, run.Phase.ToString());
+        Assert.Equal(ClaudeCommand.Own(ClaudeCommand.Home), ClaudeCommand.Locate(ClaudeCommand.Home));
+        Assert.Equal(before, Usual());
     }
 }

@@ -190,11 +190,14 @@ public final class ClaudeSession {
         if busy {
             busy = false
             let detail = errorText.trimmingCharacters(in: .whitespacesAndNewlines)
-            onEvent?(.failed(signedOut ? .signedOut : detail.contains("unknown option") ? .outdated
+            onEvent?(.failed(signedOut ? .signedOut : Self.isOutdated(detail) ? .outdated
                 : .other(detail.isEmpty ? "途中で終了しました。" : detail)))
         }
         onEvent?(.closed)
     }
+
+    /// 1つめは、このアプリの頼み方を知らないとき。2つめは、サーバーが古い版を断ったとき。
+    private static func isOutdated(_ text: String) -> Bool { text.contains("unknown option") || text.contains("needs an update") }
 
     private func handle(_ message: [String: Any]) {
         switch message["type"] as? String {

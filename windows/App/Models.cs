@@ -324,11 +324,11 @@ public sealed class AppModel
         catch (Exception error) { setup = null; Move(new Gate.Failed("うまくいきませんでした。もう一度試してください。\n\n" + error.Message)); }
     }
 
-    async Task<(List<Need> Needs, string? Problem)> Needs(Setup setup)
+    async Task<List<Need>> Needs(Setup setup)
     {
-        var (needs, problem) = await setup.Needs();
-        if (missing is { } need && !needs.Contains(need)) { if (need == Need.Claude) needs.Insert(0, need); else needs.Add(need); }
-        return (needs, problem);
+        var needs = await setup.Needs(outdated: missing == Need.Claude);
+        if (missing == Need.Login && !needs.Contains(Need.Login)) needs.Add(Need.Login);
+        return needs;
     }
 
     /// 足りないものがあるかを確かめる。
@@ -337,10 +337,9 @@ public sealed class AppModel
         missing = found ?? missing;
         Move(new Gate.Checking());
         var setup = makeSetup();
-        var (needs, problem) = await Needs(setup);
-        if (problem != null) Move(new Gate.Failed(problem));
+        var needs = await Needs(setup);
         // アプリの入れ替えだけなら、聞かずに進める。
-        else if (needs is [Need.App]) await Start(needs, false);
+        if (needs is [Need.App]) await Start(needs, false);
         else if (needs.Count > 0) Move(new Gate.Needed(needs));
         else if (setup.ToolsAreOld) await Start([Need.Tools], true);
         else Move(new Gate.Ready());
@@ -353,11 +352,8 @@ public sealed class AppModel
         setup = null; // 止めたほうの後始末が、新しいほうの画面を変えないように。
         var checking = new Gate.Checking();
         Move(checking);
-        var (needs, problem) = await Needs(makeSetup());
-        if (!ReferenceEquals(Gate, checking)) return;
-        // 入っているのに答えない `claude` は、入れ直す。
-        if (problem != null && !needs.Contains(Need.Claude)) needs.Insert(needs.Contains(Need.App) ? 1 : 0, Need.Claude);
-        await Start(needs, false);
+        var needs = await Needs(makeSetup());
+        if (ReferenceEquals(Gate, checking)) await Start(needs, false);
     });
 
     /// `updating` は、アプリが新しくなったときの道具の入れ直し。失敗しても、今ある道具で使い始められる。
@@ -372,8 +368,7 @@ public sealed class AppModel
         OnPrepared?.Invoke();
         if (failure != null && !updating) { Move(new Gate.Failed(failure)); return; }
         if (!updating) missing = null;
-        // 入れ直しただけのときは、ログインが要るかがまだわからない。
-        if (needs.Contains(Need.Claude) && !needs.Contains(Need.Login)) await Check(); else Move(new Gate.Ready());
+        Move(new Gate.Ready());
     }
 
     public void StopPreparing()

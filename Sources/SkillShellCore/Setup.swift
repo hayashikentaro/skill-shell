@@ -4,7 +4,7 @@ import Foundation
 /// メインスレッドから使い、通知もメインスレッドで届く。
 public final class Setup {
     public enum Need: Equatable, Sendable {
-        /// 公式の `claude` を入れる。
+        /// 公式の `claude` を、アプリ専用の場所に入れる。
         case claude
         /// スキルが使う道具を、スキルに付いている install.sh で入れる。
         case tools
@@ -24,7 +24,7 @@ public final class Setup {
     private let home: URL
     private let folders: [URL]
     private let installer: [String]
-    private let environment: [String: String]
+    private var installed = false
     private var runner: StepRunner?
     private var login: Process?
     private var stopped = false
@@ -36,7 +36,12 @@ public final class Setup {
         self.home = home
         self.folders = folders ?? StepRunner.folders(home: home)
         self.installer = installer
-        environment = ClaudeCommand.environment(ProcessInfo.processInfo.environment.merging(["HOME": home.path]) { $1 })
+    }
+
+    private var environment: [String: String] { environment(["HOME": home.path]) }
+
+    private func environment(_ changes: [String: String]) -> [String: String] {
+        ClaudeCommand.environment(ProcessInfo.processInfo.environment.merging(changes) { $1 })
     }
 
     /// 公式の導入スクリプトを、最後まで受け取ってから動かす。途中で切れたものを動かさないため。
@@ -45,14 +50,13 @@ public final class Setup {
         curl -fsSL --retry 3 -o "$file" https://claude.ai/install.sh && /bin/bash "$file"
         """]
 
-    /// 足りないもの。順番どおりに用意する。
-    public func needs() async -> (needs: [Need], problem: String?) {
+    /// 足りないもの。順番どおりに用意する。`outdated` は、今ある `claude` が古くて使えないとわかっているとき。
+    public func needs(outdated: Bool = false) async -> [Need] {
         let tools: [Need] = toolsAreMissing ? [.tools] : []
         switch await ClaudeCommand.check(ClaudeCommand.locate(home: home), environment: environment) {
-        case .ready: return (tools, nil)
-        case .signedOut: return (tools + [.login], nil)
-        case .missing: return ([.claude] + tools + [.login], nil)
-        case .broken(let reason): return (tools, reason)
+        case .ready where !outdated: return tools
+        case .signedOut where !outdated: return tools + [.login]
+        default: return [.claude] + tools + [.login]
         }
     }
 
@@ -91,15 +95,21 @@ public final class Setup {
         }
         switch need {
         case .claude:
-            bash(installer, onLine: { _ in }) { [weak self] failure in
+            let place = ClaudeCommand.place(home: home)
+            // 公式のスクリプトは、同じ版があると、壊れていても入れ直さない。設定とログインは残す。
+            try? FileManager.default.removeItem(at: place.appendingPathComponent(".local"))
+            try? FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            // 公式のスクリプトは、ホームの下に入れる。ホームを専用の場所に見せて、本人の `claude` を入れ替えさせない。
+            let inside = environment(["HOME": place.path, "CLAUDE_CONFIG_DIR": place.appendingPathComponent(".claude").path])
+            bash(installer, environment: inside, onLine: { _ in }) { [weak self] failure in
                 guard let self else { return }
-                let found = ClaudeCommand.locate(home: self.home) != nil
-                next(failure == nil && found ? nil
+                self.installed = failure == nil && FileManager.default.isExecutableFile(atPath: ClaudeCommand.own(home: self.home).path)
+                next(self.installed ? nil
                     : SkillError("必要なものを取得できませんでした。インターネットの接続を確かめて、もう一度試してください。"))
             }
         case .tools:
             guard let script else { return next(nil) }
-            bash([script.path], onLine: { onProgress(Progress(need: need, detail: $0)) }) { [weak self] failure in
+            bash([script.path], environment: environment, onLine: { onProgress(Progress(need: need, detail: $0)) }) { [weak self] failure in
                 guard let self else { return }
                 if failure == nil {
                     try? FileManager.default.createDirectory(at: self.storage.root, withIntermediateDirectories: true)
@@ -108,11 +118,17 @@ public final class Setup {
                 // 理由は、最後の行に書かれている。
                 next(failure.map { SkillError($0.message.split(separator: "\n").last.map(String.init) ?? $0.message) })
             }
-        case .login: signIn(next)
+        case .login:
+            guard installed else { return signIn(next) }
+            // 専用の `claude` を入れ直したときは、前のログインが残っていることがある。
+            Task { @MainActor in
+                if case .ready = await ClaudeCommand.check(ClaudeCommand.own(home: home), environment: environment) { return next(nil) }
+                if !stopped { signIn(next) }
+            }
         }
     }
 
-    private func bash(_ arguments: [String], onLine: @escaping (String) -> Void, done: @escaping (SkillError?) -> Void) {
+    private func bash(_ arguments: [String], environment: [String: String], onLine: @escaping (String) -> Void, done: @escaping (SkillError?) -> Void) {
         let runner = StepRunner(folders: [URL(fileURLWithPath: "/bin")], environment: environment)
         self.runner = runner
         runner.onLine = onLine

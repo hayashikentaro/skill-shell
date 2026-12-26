@@ -37,6 +37,12 @@ final class LiveTests: TemporaryFolderTestCase {
         try "#!/bin/bash\necho \"${1%%\\?*}\" > '\(opened.path)'\n".write(to: bin.appendingPathComponent("open"), atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.appendingPathComponent("open").path)
 
+        // 壊れた `claude` と設定を持つ人のつもりで、どちらも変わらないことを見る。
+        let usual = bin.appendingPathComponent("claude"), settings = home.appendingPathComponent(".claude.json")
+        try "壊れた".write(to: usual, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: usual.path)
+        try "{ 壊れた".write(to: settings, atomically: true, encoding: .utf8)
+
         let model = AppModel(skill: .success(try bundled("polite-mail")), storage: storage) { [storage] in
             Setup(skill: $0, storage: storage, home: home, folders: [bin])
         }
@@ -56,7 +62,11 @@ final class LiveTests: TemporaryFolderTestCase {
         while model.gate == .preparing(.init(need: .login, detail: "")) { try await Task.sleep(nanoseconds: 50_000_000) }
         while model.gate == .checking { try await Task.sleep(nanoseconds: 50_000_000) }
         XCTAssertEqual(model.gate, .needed([.login]))
-        XCTAssertNotNil(ClaudeCommand.locate(home: home))
+        XCTAssertEqual(ClaudeCommand.locate(home: home)?.path, ClaudeCommand.place(home: home).path + "/.local/bin/claude")
+        XCTAssertEqual(try String(contentsOf: usual, encoding: .utf8), "壊れた")
+        XCTAssertEqual(try String(contentsOf: settings, encoding: .utf8), "{ 壊れた")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.path).sorted(), [".claude.json", ".local", "Library", "opened"])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.path + "/.local"), ["bin"])
     }
 
     func testPoliteMail() async throws {

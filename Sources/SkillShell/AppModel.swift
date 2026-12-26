@@ -40,15 +40,13 @@ final class AppModel: ObservableObject {
         if let found { missing = found }
         gate = .checking
         let setup = makeSetup(skill)
-        let (needs, problem) = await self.needs(setup)
-        if let problem { gate = .failed(problem) } else if !needs.isEmpty { gate = .needed(needs) }
-        else if setup.toolsAreOld { start([.tools], updating: true) } else { gate = .ready }
+        let needs = await self.needs(setup)
+        if !needs.isEmpty { gate = .needed(needs) } else if setup.toolsAreOld { start([.tools], updating: true) } else { gate = .ready }
     }
 
-    private func needs(_ setup: Setup) async -> (needs: [Setup.Need], problem: String?) {
-        var (needs, problem) = await setup.needs()
-        if let missing, !needs.contains(missing) { needs = missing == .claude ? [.claude] + needs : needs + [missing] }
-        return (needs, problem)
+    private func needs(_ setup: Setup) async -> [Setup.Need] {
+        let needs = await setup.needs(outdated: missing == .claude)
+        return missing == .login && !needs.contains(.login) ? needs + [.login] : needs
     }
 
     /// 足りないものを確かめ直してから用意する。前に途中で止まっていても、続きから進む。
@@ -57,10 +55,8 @@ final class AppModel: ObservableObject {
         stopSetup()
         gate = .checking
         Task {
-            let (needs, problem) = await self.needs(makeSetup(skill))
-            guard gate == .checking else { return }
-            // 入っているのに答えない `claude` は、入れ直す。
-            start(problem == nil || needs.contains(.claude) ? needs : [.claude] + needs)
+            let needs = await self.needs(makeSetup(skill))
+            if gate == .checking { start(needs) }
         }
     }
 
@@ -79,8 +75,7 @@ final class AppModel: ObservableObject {
                 NSApp?.activate(ignoringOtherApps: true) // ブラウザから、アプリに戻す。
                 if case .failure(let error) = outcome, !updating { self.gate = .failed(error.message); return }
                 if !updating { self.missing = nil }
-                // 入れ直しただけのときは、ログインが要るかがまだわからない。
-                if needs.contains(.claude), !needs.contains(.login) { Task { await self.check() } } else { self.gate = .ready }
+                self.gate = .ready
             }
         }
     }

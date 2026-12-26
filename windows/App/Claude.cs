@@ -12,11 +12,19 @@ public static class ClaudeCommand
 {
     public static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
+    /// アプリが自分で `claude` を入れる場所。設定とログインもここに分け、本人がふだん使う `claude` には触らない。
+    /// 大きいので、このひな形から作ったアプリどうしでは共有する。
+    public static string Place(string home) => OperatingSystem.IsWindows()
+        ? Path.Combine(home, "AppData", "Local", "SkillShell", "claude") : Path.Combine(home, "Library/Application Support/SkillShell/claude");
+
+    public static string Own(string home) => Path.Combine(Place(home), ".local", "bin", OperatingSystem.IsWindows() ? "claude.exe" : "claude");
+
+    /// 自分で入れたものがあれば、それを使う。
     public static string? Locate(string home)
     {
         string[] places = OperatingSystem.IsWindows()
-            ? [Path.Combine(home, ".local", "bin", "claude.exe")]
-            : [Path.Combine(home, ".local/bin/claude"), "/opt/homebrew/bin/claude", "/usr/local/bin/claude"];
+            ? [Own(home), Path.Combine(home, ".local", "bin", "claude.exe")]
+            : [Own(home), Path.Combine(home, ".local/bin/claude"), "/opt/homebrew/bin/claude", "/usr/local/bin/claude"];
         return places.FirstOrDefault(File.Exists);
     }
 
@@ -52,6 +60,11 @@ public static class ClaudeCommand
         result["LANG"] = "ja_JP.UTF-8";
         result["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1";
         result["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1";
+        if (File.Exists(Own(home)))
+        {
+            result["CLAUDE_CONFIG_DIR"] = Path.Combine(Place(home), ".claude");
+            result["DISABLE_AUTOUPDATER"] = "1"; // 自動更新は、本人の `claude` のほうを入れ替えてしまう。
+        }
         return result;
     }
 
@@ -285,11 +298,14 @@ public sealed class ClaudeSession
             busy = false;
             string detail;
             lock (errors) detail = errors.ToString().Trim();
-            onEvent(signedOut ? new SessionEvent.SignedOut() : detail.Contains("unknown option") ? new SessionEvent.Outdated()
+            onEvent(signedOut ? new SessionEvent.SignedOut() : IsOutdated(detail) ? new SessionEvent.Outdated()
                 : new SessionEvent.Failed(detail == "" ? "途中で終了しました。" : detail));
         }
         onEvent(new SessionEvent.Closed());
     }
+
+    /// 1つめは、このアプリの頼み方を知らないとき。2つめは、サーバーが古い版を断ったとき。
+    static bool IsOutdated(string text) => text.Contains("unknown option") || text.Contains("needs an update");
 
     static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue(out string? text) ? text : null;
     static bool Flag(JsonNode? node) => node is JsonValue value && value.TryGetValue(out bool flag) && flag;
