@@ -28,7 +28,9 @@ public sealed class Setup(Skill skill, Storage storage, string home, Action<Acti
     readonly IReadOnlyList<string> folders = StepRunner.Folders(home);
     StepRunner? runner;
     Process? login;
-    bool stopped, installed;
+    bool stopped;
+    /// 専用の `claude` を入れ直したとき、前のログインが残っていた。
+    bool loggedIn;
 
     Dictionary<string, string> CleanEnvironment => ClaudeCommand.CleanEnvironment(home);
 
@@ -81,8 +83,8 @@ public sealed class Setup(Skill skill, Storage storage, string home, Action<Acti
     {
         var place = ClaudeCommand.Place(home);
         // 公式のスクリプトは、同じ版があると、壊れていても入れ直さない。設定とログインは残す。
-        try { if (Directory.Exists(Path.Combine(place, ".local"))) Directory.Delete(Path.Combine(place, ".local"), true); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { } // ほかのアプリが使っている。
+        await Remove(Path.Combine(place, ".local"));
+        if (stopped) return "";
         Directory.CreateDirectory(place);
         // 公式のスクリプトは、ホームの下に入れる。ホームを専用の場所に見せて、本人の `claude` を入れ替えさせない。
         var inside = ClaudeCommand.CleanEnvironment(place);
@@ -91,8 +93,20 @@ public sealed class Setup(Skill skill, Storage storage, string home, Action<Acti
         var command = installer ?? Official;
         if (OperatingSystem.IsWindows()) await runner.Start("powershell.exe", StepRunner.PowerShell(command), place);
         else await runner.Start("/bin/bash", ["-c", command], place);
-        installed = File.Exists(ClaudeCommand.Own(home));
-        return installed ? null : "必要なものを取得できませんでした。インターネットの接続を確かめて、もう一度試してください。";
+        // 「入った」と言われても、動くとは限らない。
+        var status = File.Exists(ClaudeCommand.Own(home)) ? await ClaudeCommand.Check(home, CleanEnvironment) : ClaudeStatus.Missing;
+        loggedIn = status == ClaudeStatus.Ready;
+        return status is ClaudeStatus.Ready or ClaudeStatus.SignedOut ? null : "必要なものを取得できませんでした。インターネットの接続を確かめて、もう一度試してください。";
+    }
+
+    /// 動かした直後のプログラムは、Windowsがまだ放していないことがある。少し待っても消せなければ、ほかのアプリが使っているので、そのまま進む。
+    async Task Remove(string folder)
+    {
+        for (var count = 0; count < 50 && !stopped && Directory.Exists(folder); count++)
+        {
+            try { Directory.Delete(folder, true); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { await Task.Delay(100); }
+        }
     }
 
     async Task<string?> InstallTools(Action<string> onLine)
@@ -110,10 +124,8 @@ public sealed class Setup(Skill skill, Storage storage, string home, Action<Acti
     async Task<string?> SignIn()
     {
         const string failed = "ログインを確かめられませんでした。もう一度試して、開いたページで「承認」を押してください。";
+        if (loggedIn) return null;
         var environment = CleanEnvironment;
-        // 専用の `claude` を入れ直したときは、前のログインが残っていることがある。
-        if (installed && await ClaudeCommand.Check(home, environment) == ClaudeStatus.Ready) return null;
-        if (stopped) return "";
         if (ClaudeCommand.Locate(home) is not { } claude) return failed;
         login = ClaudeCommand.Prepare(claude, ["auth", "login"], home, environment);
         try { login.Start(); } catch (System.ComponentModel.Win32Exception) { return failed; }

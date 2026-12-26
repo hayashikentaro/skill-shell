@@ -119,6 +119,10 @@ final class SetupTests: TemporaryFolderTestCase {
         try FileManager.default.removeItem(at: place)
         broken.prepare()
         await wait(broken) { if case .failed(let text) = $0 { return text.contains("インターネット") && !text.contains("curl") } else { return false } }
+
+        let useless = try self.model(app: "{}", installer: ["-c", "mkdir -p \"$HOME/.local/bin\"; echo MZ > \"$HOME/.local/bin/claude\"; chmod +x \"$HOME/.local/bin/claude\""])
+        useless.prepare()
+        await wait(useless) { if case .failed(let text) = $0 { return text.contains("インターネット") } else { return false } }
     }
 
     /// ふだん使っている人の `claude` は、壊れていても古くても、入れ替えない。

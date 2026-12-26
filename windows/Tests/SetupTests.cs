@@ -93,6 +93,13 @@ public class SetupTests : TemporaryFolder
         var broken = Make("{}", "Write-Output 'curl: (6) Could not resolve host'; exit 6");
         await broken.Prepare();
         var reason = Assert.IsType<Gate.Failed>(broken.Gate).Reason;
+        // 「入った」と言うのに、動かないとき。
+        var bin = Path.GetDirectoryName(ClaudeCommand.Own(Home))!;
+        var useless = Make("{}", OperatingSystem.IsWindows()
+            ? $"New-Item -ItemType Directory -Force '{bin}' | Out-Null; Set-Content '{ClaudeCommand.Own(Home)}' MZ; exit 0"
+            : $"mkdir -p '{bin}'; echo MZ > '{ClaudeCommand.Own(Home)}'; chmod +x '{ClaudeCommand.Own(Home)}'");
+        await useless.Prepare();
+        Assert.Equal(reason, Assert.IsType<Gate.Failed>(useless.Gate).Reason);
         Assert.Contains("インターネット", reason);
         Assert.DoesNotContain("curl", reason);
     }
@@ -146,9 +153,13 @@ public class SetupTests : TemporaryFolder
     }
 
     /// 途中で切れたファイル。
-    static void Break(string file)
+    static async Task Break(string file)
     {
-        File.Delete(file);
+        // 動かした直後は、Windowsがまだ放していないことがある。
+        for (var count = 0; File.Exists(file); count++)
+        {
+            try { File.Delete(file); } catch (UnauthorizedAccessException) when (count < 50) { await Task.Delay(100); }
+        }
         File.WriteAllText(file, "MZ");
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, (UnixFileMode)0b111_101_101);
     }
@@ -159,7 +170,7 @@ public class SetupTests : TemporaryFolder
     {
         var usual = Path.Combine(Bin, "claude" + Exe);
         Directory.CreateDirectory(Bin);
-        Break(usual);
+        await Break(usual);
         File.WriteAllText(Switch("signed"), "");
         var model = Make("{}");
         await model.Check();
@@ -174,7 +185,7 @@ public class SetupTests : TemporaryFolder
         Assert.Equal("1", environment["DISABLE_AUTOUPDATER"]);
 
         // 専用のほうが壊れたら、そちらだけを入れ直す。ログインはやり直さない。
-        Break(ClaudeCommand.Own(Home));
+        await Break(ClaudeCommand.Own(Home));
         await model.Check();
         Assert.IsType<Gate.Needed>(model.Gate);
         await model.Prepare();

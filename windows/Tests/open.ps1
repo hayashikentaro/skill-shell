@@ -55,7 +55,9 @@ Remove-Item -Recurse $folder
 Shoot '2-準備'
 Wait $title 'ブラウザで「承認」を押してください' 300
 Start-Sleep 5; Shoot '3-ログイン'
-Check (Test-Path "$env:USERPROFILE\.local\bin\claude.exe") '公式のclaudeが入った'
+$own = "$env:LOCALAPPDATA\SkillShell\claude"
+Check (Test-Path "$own\.local\bin\claude.exe") '公式のclaudeが、専用の場所に入った'
+Check (-not (Test-Path "$env:USERPROFILE\.local\bin\claude.exe")) 'ふだんの場所には入れていない'
 foreach ($place in 'Desktop', 'Programs') { Check (Test-Path (Join-Path ([Environment]::GetFolderPath($place)) "$title.lnk")) "$place にある" }
 Press $title 'やめる'
 Wait $title 'ログインする' 60
@@ -70,11 +72,11 @@ Check (@(Get-Process | Where-Object { $_.Path -eq $placed.FullName }).Count -eq 
 
 # 配る形のアプリで、入力から結果まで。
 (Get-Process | Where-Object { $_.Path -eq $placed.FullName }) | ForEach-Object { $_.CloseMainWindow() | Out-Null; $_.WaitForExit(15000) | Out-Null }
-$bin = "$env:USERPROFILE\.local\bin"
+$bin = "$own\.local\bin"
 Remove-Item "$bin\claude.exe"
 Copy-Item "$Fake\*" $bin
 Move-Item "$bin\FakeClaude.exe" "$bin\claude.exe"
-Set-Content "$env:USERPROFILE\signed" ''
+Set-Content "$own\.claude\signed" ''
 [IO.File]::WriteAllText("$env:USERPROFILE\claude.steps", @'
 next
 say {"type":"control_response","response":{"subtype":"success","request_id":"init","response":{"commands":[{"name":"skillapp:polite-mail"}]}}}

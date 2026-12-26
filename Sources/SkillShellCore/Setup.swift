@@ -24,7 +24,8 @@ public final class Setup {
     private let home: URL
     private let folders: [URL]
     private let installer: [String]
-    private var installed = false
+    /// 専用の `claude` を入れ直したとき、前のログインが残っていた。
+    private var loggedIn = false
     private var runner: StepRunner?
     private var login: Process?
     private var stopped = false
@@ -103,9 +104,16 @@ public final class Setup {
             let inside = environment(["HOME": place.path, "CLAUDE_CONFIG_DIR": place.appendingPathComponent(".claude").path])
             bash(installer, environment: inside, onLine: { _ in }) { [weak self] failure in
                 guard let self else { return }
-                self.installed = failure == nil && FileManager.default.isExecutableFile(atPath: ClaudeCommand.own(home: self.home).path)
-                next(self.installed ? nil
-                    : SkillError("必要なものを取得できませんでした。インターネットの接続を確かめて、もう一度試してください。"))
+                let failed = SkillError("必要なものを取得できませんでした。インターネットの接続を確かめて、もう一度試してください。")
+                guard failure == nil else { return next(failed) }
+                // 「入った」と言われても、動くとは限らない。
+                Task { @MainActor in
+                    switch await ClaudeCommand.check(ClaudeCommand.own(home: self.home), environment: self.environment) {
+                    case .ready: self.loggedIn = true; next(nil)
+                    case .signedOut: next(nil)
+                    case .missing, .broken: next(failed)
+                    }
+                }
             }
         case .tools:
             guard let script else { return next(nil) }
@@ -119,12 +127,7 @@ public final class Setup {
                 next(failure.map { SkillError($0.message.split(separator: "\n").last.map(String.init) ?? $0.message) })
             }
         case .login:
-            guard installed else { return signIn(next) }
-            // 専用の `claude` を入れ直したときは、前のログインが残っていることがある。
-            Task { @MainActor in
-                if case .ready = await ClaudeCommand.check(ClaudeCommand.own(home: home), environment: environment) { return next(nil) }
-                if !stopped { signIn(next) }
-            }
+            if loggedIn { next(nil) } else { signIn(next) }
         }
     }
 
